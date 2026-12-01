@@ -20,16 +20,18 @@ class NotificationPaperQuery
             ->filter()
             ->unique();
 
-        return DailyProducts::query()
-            ->whereIn('ID', $ids)
-            ->select([
-                'TIPO_FOLHA',
-                'COR_PLANO_FUNDO',
-                'PROCFIT_TIPO',
-                'PRECO_PROMOCAO',
-            ])
-            ->distinct()
-            ->get()
+        /** SQL Server aceita no máximo 2100 parâmetros por consulta */
+        return $ids->values()->chunk(2000)
+            ->flatMap(fn (Collection $chunk) => DailyProducts::query()
+                ->whereIn('ID', $chunk->values()->all())
+                ->select([
+                    'TIPO_FOLHA',
+                    'COR_PLANO_FUNDO',
+                    'PROCFIT_TIPO',
+                    'PRECO_PROMOCAO',
+                ])
+                ->distinct()
+                ->get())
             ->map(fn ($item) => [
                 'tipo_folha' => PaperColorEnum::paperFrom($item->COR_PLANO_FUNDO) ?? $item->TIPO_FOLHA,
                 'cor' => '#' . $item->COR_PLANO_FUNDO,

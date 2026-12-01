@@ -61,6 +61,9 @@ final class StorePapersGenerator
     {
         $result = ['generated' => [], 'failures' => [], 'messages' => []];
 
+        /** O FPDF monta o PDF inteiro em memória; com centenas de imagens distintas os 256M padrão estouram */
+        ini_set('memory_limit', '512M');
+
         /** Cache compartilhado entre os processos das lojas */
         $this->generator->image->cacheIn($cacheDir);
 

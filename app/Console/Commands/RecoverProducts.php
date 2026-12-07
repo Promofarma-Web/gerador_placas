@@ -4,7 +4,7 @@ namespace App\Console\Commands;
 
 use App\Events\StorePapersGenerated;
 use App\Mail\RecoverProductsFailed;
-use App\Models\DailyProducts;
+use App\Models\DailyProductsControl;
 use App\Services\Generetor\StorePapersGenerator;
 use Illuminate\Concurrency\ProcessDriver;
 use Illuminate\Console\Command;
@@ -152,7 +152,7 @@ class RecoverProducts extends Command
     private function stores(): ?array
     {
         if ($this->option('loja') === null) {
-            $lojas = DailyProducts::getStores();
+            $lojas = DailyProductsControl::getStores();
             $this->info('Lojas encontradas na base (' . count($lojas) . '): ' . implode(', ', $lojas));
 
             return $lojas;

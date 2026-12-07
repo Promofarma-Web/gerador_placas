@@ -3,7 +3,7 @@
 namespace App\Query;
 
 use App\Enums\TypePages as TypePagesEnum;
-use App\Models\DailyProducts;
+use App\Models\DailyProductsControl;
 use App\Models\RequestGeneratorImageProduct;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -91,10 +91,10 @@ class DailyProductsQuery
         return $gerados;
     }
 
-    /** Produtos que podem virar placa hoje: promoções vigentes e etiquetas de gôndola (que não têm vigência) */
+    /** Produtos da ETIQUETA_PLACAS_RESULTADO_CONTROLE que podem virar placa hoje: promoções vigentes e etiquetas de gôndola (que não têm vigência) */
     private static function elegiveis(): Builder
     {
-        return DailyProducts::query()
+        return DailyProductsControl::query()
             ->whereNotNull('ID_TEMPLATE')
             ->whereNotNull('LOJA')
             /** Formato Ymd: o login do SQL Server está em português e lê 'Y-m-d' em datetime como ano-dia-mês */

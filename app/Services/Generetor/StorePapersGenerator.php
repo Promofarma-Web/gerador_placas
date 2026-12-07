@@ -7,7 +7,7 @@ namespace App\Services\Generetor;
 use App\Dto\Payload;
 use App\Dto\PayloadProduct;
 use App\Enums\PrintOrigin;
-use App\Models\DailyProducts;
+use App\Models\DailyProductsControl;
 use App\Models\Logs;
 use App\Query\ClubProductsQuery;
 use App\Services\RequestLogger\RequestLogger;
@@ -34,7 +34,7 @@ final class StorePapersGenerator
         $payloads = [];
         $failed = 0;
 
-        foreach ($this->groups(DailyProducts::getDailyProducts([$loja], $todos)) as $group) {
+        foreach ($this->groups(DailyProductsControl::getDailyProducts([$loja], $todos)) as $group) {
             try {
                 $payloads[] = $this->payload($group)['dto'];
             } catch (\Throwable) {
@@ -68,7 +68,7 @@ final class StorePapersGenerator
         $this->generator->image->cacheIn($cacheDir);
 
         try {
-            $products = DailyProducts::getDailyProducts([$loja], $todos);
+            $products = DailyProductsControl::getDailyProducts([$loja], $todos);
         } catch (\Throwable $th) {
             $result['failures'][] = "Loja {$loja}: " . $this->describe($th);
 

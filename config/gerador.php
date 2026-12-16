@@ -5,7 +5,7 @@ return [
     'modo' => env('GERADOR_MODO', 'sombra'),
 
     // Segunda chave do envio de notificação às lojas: só envia com modo=producao E esta chave true.
-    'notificar_lojas' => (bool) env('GERADOR_NOTIFICAR_LOJAS', false),
+    'notificar_lojas' => filter_var(env('GERADOR_NOTIFICAR_LOJAS', false), FILTER_VALIDATE_BOOLEAN),
 
     'origem_impressao' => env('GERADOR_ORIGEM_IMPRESSAO', 'FILA'),
     'janela_inicio' => env('GERADOR_JANELA_INICIO', '22:00'),

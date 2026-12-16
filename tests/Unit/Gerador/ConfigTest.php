@@ -7,6 +7,8 @@ use App\Enums\Gerador\Modo;
 use App\Models\Gerador\GeradorCiclo;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
+use Illuminate\Support\Env;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\BancoGerador;
 use Tests\Support\Fabrica;
 use Tests\TestCase;
@@ -36,5 +38,42 @@ class ConfigTest extends TestCase
         $this->assertInstanceOf(GeradorCiclo::class, $lote->ciclo);
         $this->assertInstanceOf(GeradorNotificacao::class, (new GeradorLote)->notificacao()->getRelated());
         $this->assertSame('07:00', Fabrica::loja(8)->HORA_LIBERACAO);
+    }
+
+    public static function valoresNotificarLojas(): array
+    {
+        return [
+            'off' => ['off', false],
+            'nao' => ['nao', false],
+            'lixo' => ['xyz', false],
+            'vazio' => ['', false],
+            'true' => ['true', true],
+            'um' => ['1', true],
+        ];
+    }
+
+    #[DataProvider('valoresNotificarLojas')]
+    public function test_notificar_lojas_so_liga_com_valor_explicito(string $valor, bool $esperado): void
+    {
+        $repo = Env::getRepository();
+        $antes = $repo->get('GERADOR_NOTIFICAR_LOJAS');
+        $repo->set('GERADOR_NOTIFICAR_LOJAS', $valor);
+
+        try {
+            $config = require base_path('config/gerador.php');
+        } finally {
+            $antes === null ? $repo->clear('GERADOR_NOTIFICAR_LOJAS') : $repo->set('GERADOR_NOTIFICAR_LOJAS', $antes);
+        }
+
+        $this->assertSame($esperado, $config['notificar_lojas']);
+    }
+
+    public function test_modo_atual_le_a_configuracao(): void
+    {
+        config(['gerador.modo' => 'producao']);
+        $this->assertSame(Modo::PRODUCAO, Modo::atual());
+
+        config(['gerador.modo' => 'invalido']);
+        $this->assertSame(Modo::SOMBRA, Modo::atual());
     }
 }

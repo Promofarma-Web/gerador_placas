@@ -11,9 +11,7 @@ use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
 use App\Enums\PrintOrigin;
 use App\Enums\TypePages;
-use App\Models\Gerador\GeradorCiclo;
 use App\Models\Gerador\GeradorGondolaVigente;
-use App\Models\Gerador\GeradorLoja;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
 use App\Models\Logs;
@@ -25,7 +23,6 @@ use Illuminate\Database\Connection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
@@ -52,6 +49,7 @@ class MontadorLoja
         private readonly Folhas $folhas,
         private readonly BatchLabelGenerator $gerador,
         private readonly RequestLogger $requestLogger,
+        private readonly LotesLiberaveis $liberaveis,
     ) {
     }
 
@@ -62,27 +60,9 @@ class MontadorLoja
      */
     public function reservar(int $loja, CarbonImmutable $agora): ?GeradorNotificacao
     {
-        $agora = $agora->setTimezone((string) config('app.timezone'));
         $modo = Modo::atual();
-        $regra = new RegraLiberacao((string) config('gerador.janela_inicio'));
-        $hora = $this->horaDaLoja($loja, $regra, $agora);
-        $fimCiclo = $this->fimPrimeiroCicloAposH($hora, $agora);
-
-        $tipos = GeradorLote::query()
-            ->where('LOJA', $loja)
-            ->where('MODO', $modo->value)
-            ->where('STATUS', LoteStatus::PREPARADO->value)
-            ->whereNull('NOTIFICACAO_ID')
-            ->orderBy('LOTE_ID')
-            ->get(['LOTE_ID', 'PUBLICADO_EM', 'PREPARADO_EM', 'LIBERAR_A_PARTIR'])
-            ->mapWithKeys(function (GeradorLote $lote) use ($regra, $hora, $fimCiclo, $agora): array {
-                $publicado = $this->instante($lote->PUBLICADO_EM ?? $lote->PREPARADO_EM) ?? $agora;
-                $liberarAPartir = $this->instante($lote->LIBERAR_A_PARTIR) ?? $publicado;
-
-                return $regra->liberavel($publicado, $liberarAPartir, $hora, $fimCiclo, $agora)
-                    ? [(int) $lote->LOTE_ID => $regra->tipo($publicado, $hora, $agora)]
-                    : [];
-            });
+        $tipos = $this->liberaveis->daLoja($loja, $agora);
+        $agora = $agora->setTimezone((string) config('app.timezone'));
 
         if ($tipos->isEmpty()) {
             return null;
@@ -452,52 +432,6 @@ class MontadorLoja
         }
 
         return $vigente;
-    }
-
-    /** HORA_LIBERACAO da loja; nula ou vazia = padrão. Hora inválida (ex.: >= 22:00) loga erro e usa o padrão */
-    private function horaDaLoja(int $loja, RegraLiberacao $regra, CarbonImmutable $agora): string
-    {
-        $padrao = (string) config('gerador.hora_liberacao_padrao', '07:00');
-        $hora = GeradorLoja::query()->whereKey($loja)->value('HORA_LIBERACAO');
-        $hora = is_string($hora) && trim($hora) !== '' ? trim($hora) : $padrao;
-
-        try {
-            $regra->tipo($agora, $hora, $agora); // só valida H
-        } catch (InvalidArgumentException $e) {
-            Log::error('gerador.loja.hora_invalida', ['loja' => $loja, 'hora' => $hora, 'padrao' => $padrao, 'erro' => $e->getMessage()]);
-            $hora = $padrao;
-        }
-
-        return $hora;
-    }
-
-    /** FIM do primeiro ciclo concluído com INICIO >= hoje às H (hoje = data de $agora no fuso da aplicação) */
-    private function fimPrimeiroCicloAposH(string $hora, CarbonImmutable $agora): ?CarbonImmutable
-    {
-        preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?/', $hora, $mt);
-        $inicio = $agora->setTime((int) $mt[1], (int) $mt[2], (int) ($mt[3] ?? 0));
-
-        $fim = GeradorCiclo::query()
-            ->whereNotNull('FIM')
-            ->where('INICIO', '>=', $this->dataSql($inicio))
-            ->orderBy('INICIO')
-            ->first(['FIM'])
-            ?->FIM;
-
-        return $fim === null ? null : CarbonImmutable::instance($fim)->setTimezone($agora->getTimezone());
-    }
-
-    /** SQL Server com login em português lê 'Y-m-d' como ano-dia-mês: lá vai 'Ymd H:i:s' (sargável, sem função na coluna) */
-    private function dataSql(CarbonImmutable $data): string
-    {
-        return DB::connection('sqlsrv_secondary')->getDriverName() === 'sqlsrv'
-            ? $data->format('Ymd H:i:s')
-            : $data->format('Y-m-d H:i:s');
-    }
-
-    private function instante(mixed $valor): ?CarbonImmutable
-    {
-        return $valor === null ? null : CarbonImmutable::instance($valor);
     }
 
     /** Uma notificação com algum lote da noite é MANHA (leva os pendentes); senão AVULSA */

@@ -47,7 +47,7 @@ class LiberarLoja implements ShouldQueue, ShouldBeUnique
     public int $uniqueFor;
 
     /** Margem sobre o job_timeout para dar um worker como morto */
-    private const FOLGA_SEGUNDOS = 120;
+    public const FOLGA_SEGUNDOS = 120;
 
     public function __construct(public int $loja)
     {

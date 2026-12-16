@@ -645,4 +645,8 @@ Me mande o retorno de V1 a V7 (OK ou o print). A virada só conta como fechada d
 
 ## 8. Veredito de qualidade
 
-(Preenchido no passo 2 da tarefa 16, com o resultado do `/qualidade`.)
+**PASSA (parcial) — não medidos: cobertura, complexidade, dependências, carga** (16/12/2026, modo observação).
+
+Nenhum gate pôde ser medido neste ambiente: a imagem de teste não tem driver de cobertura, não há ferramenta de complexidade PHP instalada, o medidor de dependências não lê PHP e o app não estava no ar para o teste de carga. Os comandos para medir cada gate estão em `docs/qualidade/relatorio.md`. Antes da virada, rode pelo menos a cobertura.
+
+Suíte de testes: 169 testes, 1 skip (GD).

@@ -1,0 +1,19 @@
+{
+  "modo": "observacao",
+  "modulos": [
+    {"nome": "gerador", "path": "app/Gerador", "stack": "php"},
+    {"nome": "jobs", "path": "app/Jobs", "stack": "php"},
+    {"nome": "listeners", "path": "app/Listeners", "stack": "php"},
+    {"nome": "events", "path": "app/Events", "stack": "php"},
+    {"nome": "http", "path": "app/Http", "stack": "php"}
+  ],
+  "cobertura_alvo": 85,
+  "complexidade_teto": 15,
+  "fronteiras": [
+    "gerador !-> listeners",
+    "gerador !-> events",
+    "jobs !-> listeners",
+    "gerador !-> http"
+  ],
+  "carga": {"base_url": "http://localhost:8080", "rotas": ["/visualizar/inexistente.pdf"]}
+}

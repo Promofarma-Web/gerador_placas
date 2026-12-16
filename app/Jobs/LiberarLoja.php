@@ -31,7 +31,7 @@ use Throwable;
  * No início, retoma o que uma execução anterior deixou pela metade, sem nunca remontar o que já tem
  * requisições gravadas: MONTANDO/ERRO com requisições → só reenvia (ERRO até gerador.tentativas_max);
  * MONTANDO sem requisições (worker morto na montagem) → desfaz a reserva (DESFEITA). ENVIO_INCERTO e DESFEITA nunca
- * são tocadas; ERRO é só a recusa do serviço (4xx/5xx), reenviável.
+ * são tocadas; ERRO é só a recusa definitiva do serviço (4xx), reenviável; 5xx fica ENVIO_INCERTO.
  */
 class LiberarLoja implements ShouldQueue, ShouldBeUnique
 {

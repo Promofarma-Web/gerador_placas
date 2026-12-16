@@ -513,15 +513,15 @@ class LiberarLojaTest extends TestCase
         $this->assertSame([], $this->envios());
     }
 
-    public function test_erro_500_reenvia_sem_remontar(): void
+    public function test_erro_4xx_reenvia_sem_remontar(): void
     {
-        $this->fakeHttp(Http::sequence()->push(['erro' => 'falhou'], 500)->push(['id' => 9], 201));
+        $this->fakeHttp(Http::sequence()->push(['erro' => 'recusada'], 422)->push(['id' => 9], 201));
         $this->cicloDasSete();
         $lote = $this->lote('2026-12-15 23:00:00');
 
         try {
             $this->rodar();
-            $this->fail('A resposta 500 precisa subir para o retry do job.');
+            $this->fail('A resposta 4xx precisa subir para o retry do job.');
         } catch (NotificationRejectedException) {
         }
 
@@ -544,10 +544,31 @@ class LiberarLojaTest extends TestCase
         $this->assertSame($this->envios()[0][0]['content'], $this->envios()[1][0]['content']);
     }
 
+    public function test_erro_5xx_fica_incerto_e_a_retomada_nao_reenvia(): void
+    {
+        $this->fakeHttp(Http::sequence()->push(['erro' => 'gateway'], 502)->push(['id' => 9], 201));
+        $this->cicloDasSete();
+        $lote = $this->lote('2026-12-15 23:00:00');
+
+        $this->rodar(); // não relança: nada de retry automático
+
+        $n = GeradorNotificacao::query()->sole();
+        $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->STATUS);
+
+        // Próxima execução (despachante/retry) com o serviço de volta: não reenvia
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 07:30:00'));
+        $this->rodar();
+
+        $this->assertCount(1, $this->envios());
+        $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->fresh()->STATUS);
+        $this->assertSame(LoteStatus::PREPARADO, $lote->fresh()->STATUS);
+        $this->assertSame(1, RequestGeneratorImage::query()->count());
+    }
+
     public function test_erro_com_tentativas_esgotadas_nao_reenvia(): void
     {
         config(['gerador.tentativas_max' => 1]);
-        $this->fakeHttp(Http::sequence()->push(['erro' => 'falhou'], 500)->push(['id' => 9], 201));
+        $this->fakeHttp(Http::sequence()->push(['erro' => 'recusada'], 400)->push(['id' => 9], 201));
         $this->cicloDasSete();
         $this->lote('2026-12-15 23:00:00');
 

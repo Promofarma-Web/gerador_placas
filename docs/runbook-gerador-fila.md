@@ -487,8 +487,8 @@ Origem do lote: `GONDOLA` (gôndola), `PLACA` (promoção), `PROMOCLUBE`.
 |---|---|
 | `MONTANDO` | gerando os PDFs e gravando as requisições |
 | `ENVIADA` | a loja recebeu |
-| `ERRO` | o serviço de notificação respondeu erro; o despachante reenvia a mesma notificação (sem remontar) |
-| `ENVIO_INCERTO` | não se sabe se chegou (timeout ou conexão caída no envio). **Nunca é reenviada sozinha** |
+| `ERRO` | o serviço de notificação recusou (resposta 4xx); o despachante reenvia a mesma notificação (sem remontar) |
+| `ENVIO_INCERTO` | não se sabe se chegou (resposta 5xx, timeout ou conexão caída no envio). **Nunca é reenviada sozinha** |
 | `VAZIA` | tudo foi substituído; nada a enviar |
 | `SOMBRA` | simulada (modo sombra); nada foi enviado |
 | `DESFEITA` | montagem desfeita antes do envio; os lotes voltaram para a fila. Normal, sem alerta |

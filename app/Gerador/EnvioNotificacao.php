@@ -25,8 +25,8 @@ use Throwable;
  * (e a notificação gravada em MODO PRODUCAO). Faltando qualquer uma, marca SOMBRA e não chama o sender.
  *
  * Idempotência: o serviço de notificação (notificacao_http, outro repositório) não foi encontrado para
- * conferir se aceita chave de idempotência. Por isso timeout/conexão viram ENVIO_INCERTO, sem reenvio
- * automático (spec 8.5, item 6). O reenvio manual precisa voltar a notificação para ERRO antes de chamar enviar().
+ * conferir se aceita chave de idempotência. Por isso 5xx, timeout e conexão viram ENVIO_INCERTO, sem reenvio
+ * automático (spec 8.5, item 6); só a recusa 4xx volta para ERRO. O reenvio manual precisa voltar a notificação para ERRO antes de chamar enviar().
  */
 final class EnvioNotificacao
 {
@@ -55,8 +55,9 @@ final class EnvioNotificacao
      *
      * Antes do POST, reivindica no banco (MONTANDO/ERRO → ENVIO_INCERTO); sem a reivindicação, não envia.
      * Efeitos: 2xx → ENVIADA, ENVIADA_EM, RESPOSTA, lotes PREPARADO → LIBERADO, upsert em GERADOR_GONDOLA_VIGENTE.
-     * 4xx/5xx → ERRO, TENTATIVAS + 1 e relança NotificationRejectedException (o retry só reenvia).
-     * Timeout, conexão, qualquer falha durante o envio, processo morto ou falha ao gravar o 2xx → fica ENVIO_INCERTO.
+     * 4xx (recusa definitiva) → ERRO, TENTATIVAS + 1 e relança NotificationRejectedException (o retry só reenvia).
+     * 5xx, timeout, conexão, qualquer falha durante o envio, processo morto ou falha ao gravar o 2xx → fica
+     * ENVIO_INCERTO (o dono prefere atrasar a duplicar; o reenvio é o gerador:reenviar, depois de conferir).
      */
     public function enviar(GeradorNotificacao $n, array $registros, bool $comPendentes): void
     {
@@ -105,7 +106,7 @@ final class EnvioNotificacao
         /*
          * Reivindicação atômica: só um worker passa de MONTANDO/ERRO para ENVIO_INCERTO. Se o processo morrer
          * depois do POST, ou o banco falhar ao gravar o resultado, a notificação já está ENVIO_INCERTO e
-         * nenhum retry reenvia. Só uma resposta 4xx/5xx (o serviço respondeu que não aceitou) volta para ERRO.
+         * nenhum retry reenvia. Só uma resposta 4xx (o serviço recusou de vez) volta para ERRO; 5xx fica incerto.
          */
         $reivindicada = GeradorNotificacao::query()
             ->whereKey($n->NOTIFICACAO_ID)
@@ -131,6 +132,7 @@ final class EnvioNotificacao
         try {
             $resposta = $this->sender->send($payload);
         } catch (NotificationRejectedException $e) {
+            // Só 4xx chega aqui (NotificationSender): 5xx é NotificationServerErrorException e cai no incerto
             GeradorNotificacao::query()->whereKey($n->NOTIFICACAO_ID)->increment('TENTATIVAS', 1, [
                 'STATUS' => NotificacaoStatus::ERRO->value,
                 'ERRO_MSG' => mb_substr($e->getMessage() . ' ' . $e->body, 0, 4000),
@@ -139,7 +141,7 @@ final class EnvioNotificacao
 
             throw $e;
         } catch (Throwable $e) {
-            // Timeout, conexão caída ou resposta ilegível: pode ter chegado. Fica ENVIO_INCERTO de propósito
+            // 5xx, timeout, conexão caída ou resposta ilegível: pode ter chegado. Fica ENVIO_INCERTO de propósito
             // (qualquer Throwable, não só ConnectionException): prefiro um aviso atrasado a um duplicado.
             $n->update(['ERRO_MSG' => mb_substr(get_class($e) . ': ' . $e->getMessage(), 0, 4000)]);
             Log::warning('gerador.envio_incerto', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA, 'erro' => $e->getMessage()]);

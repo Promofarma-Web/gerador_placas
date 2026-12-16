@@ -173,7 +173,7 @@ class MontadorLoja
     /**
      * Falha antes do envio: devolve os lotes à fila (NOTIFICACAO_ID nulo) e marca a notificação DESFEITA,
      * status que o EnvioNotificacao nunca envia (não depende do EXISTS da reivindicação nem do isolamento).
-     * Só mexe em notificação ainda MONTANDO. ERRO fica só para recusa do serviço (4xx/5xx), que é reenviável.
+     * Só mexe em notificação ainda MONTANDO. ERRO fica só para recusa definitiva do serviço (4xx), que é reenviável.
      */
     public function desfazer(GeradorNotificacao $n, Throwable|string $motivo): void
     {

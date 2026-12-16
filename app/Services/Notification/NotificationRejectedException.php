@@ -6,7 +6,7 @@ namespace App\Services\Notification;
 
 use RuntimeException;
 
-/** O serviço de notificação respondeu com erro (4xx/5xx): a notificação não foi aceita e pode ser reenviada */
+/** O serviço de notificação recusou o envio com 4xx: o aviso não foi aceito e pode ser reenviado */
 final class NotificationRejectedException extends RuntimeException
 {
     public function __construct(public readonly int $status, public readonly string $body = '')

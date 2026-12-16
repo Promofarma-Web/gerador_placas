@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\Http;
 final class NotificationSender
 {
     /**
-     * Resposta 4xx/5xx vira NotificationRejectedException (subclasse de RuntimeException, como antes).
+     * Resposta 4xx (recusa definitiva) vira NotificationRejectedException; 5xx vira
+     * NotificationServerErrorException (pode ter chegado). As duas são RuntimeException, como antes.
      * Timeout e conexão caída sobem como Illuminate\Http\Client\ConnectionException, sem embrulho:
      * quem chama precisa distinguir "recusada" de "não sei se chegou".
      */
@@ -20,8 +21,12 @@ final class NotificationSender
             ->timeout((int) config('services.notification.timeout', 30))
             ->post('/notifications', $notification->toArray());
 
-        if ($response->failed()) {
+        if ($response->clientError()) {
             throw new NotificationRejectedException($response->status(), mb_substr($response->body(), 0, 500));
+        }
+
+        if ($response->failed()) {
+            throw new NotificationServerErrorException($response->status(), mb_substr($response->body(), 0, 500));
         }
 
         return $response->json();

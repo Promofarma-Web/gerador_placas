@@ -189,10 +189,10 @@ class EnvioNotificacaoTest extends TestCase
         $this->assertSame(1, GeradorGondolaVigente::query()->count());
     }
 
-    public function test_erro_500_reenvia_sem_remontar(): void
+    public function test_erro_4xx_reenvia_sem_remontar(): void
     {
         Http::fake(['*' => Http::sequence()
-            ->push(['erro' => 'falhou'], 500)
+            ->push(['erro' => 'recusada'], 422)
             ->push(['id' => 9], 201)]);
         $this->ligarEnvio();
         $n = $this->notificacaoMontada();
@@ -201,9 +201,9 @@ class EnvioNotificacaoTest extends TestCase
 
         try {
             $this->enviar($n);
-            $this->fail('A resposta 500 precisa subir para o retry do job.');
+            $this->fail('A resposta 4xx precisa subir para o retry do job.');
         } catch (NotificationRejectedException $e) {
-            $this->assertSame(500, $e->status);
+            $this->assertSame(422, $e->status);
         }
 
         $n->refresh();
@@ -220,6 +220,60 @@ class EnvioNotificacaoTest extends TestCase
         $this->assertSame($requisicoesAntes, RequestGeneratorImage::query()->count());
         $this->assertSame(NotificacaoStatus::ENVIADA, $n->fresh()->STATUS);
         $this->assertSame(1, GeradorGondolaVigente::query()->count());
+    }
+
+    public static function respostas5xx(): array
+    {
+        return ['500' => [500], '502' => [502], '503' => [503], '504' => [504]];
+    }
+
+    /** 5xx: o serviço pode ter gravado antes de falhar (ex.: 504 do proxy). Fica ENVIO_INCERTO, nunca reenvia sozinho */
+    #[\PHPUnit\Framework\Attributes\DataProvider('respostas5xx')]
+    public function test_erro_5xx_vira_envio_incerto_sem_reenvio(int $status): void
+    {
+        Http::fake(['*' => Http::response(['erro' => 'falhou'], $status)]);
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+
+        $this->enviar($n); // não relança: o job não tenta de novo
+
+        $n->refresh();
+        $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->STATUS);
+        $this->assertSame(0, (int) $n->TENTATIVAS);
+        $this->assertStringContainsString((string) $status, (string) $n->ERRO_MSG);
+        $this->assertSame(LoteStatus::PREPARADO, GeradorLote::query()->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)->sole()->STATUS);
+        $this->assertSame(0, GeradorGondolaVigente::query()->count());
+
+        // Nova chamada automática (retry/retomada) com o serviço de volta: não reenvia
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->enviar($n);
+        $n->STATUS = NotificacaoStatus::ERRO; // nem com cópia antiga em memória
+        $this->enviar($n);
+        Http::assertNothingSent();
+        $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->fresh()->STATUS);
+    }
+
+    public function test_sender_separa_4xx_de_5xx(): void
+    {
+        $sender = app(\App\Services\Notification\NotificationSender::class);
+        $payload = \App\Dto\Notification::fromStore(8, view('notification-content', ['registros' => [], 'pendentes' => []]));
+
+        Http::fake(['*' => Http::sequence()->push('não', 404)->push('caiu', 503)]);
+        try {
+            $sender->send($payload);
+            $this->fail('4xx precisa lançar NotificationRejectedException.');
+        } catch (NotificationRejectedException $e) {
+            $this->assertSame(404, $e->status);
+        }
+
+        try {
+            $sender->send($payload);
+            $this->fail('5xx precisa lançar exceção.');
+        } catch (\RuntimeException $e) {
+            $this->assertNotInstanceOf(NotificationRejectedException::class, $e, '5xx não é recusa definitiva');
+            $this->assertInstanceOf(\App\Services\Notification\NotificationServerErrorException::class, $e);
+            $this->assertSame(503, $e->status);
+        }
     }
 
     public function test_timeout_vira_envio_incerto_sem_reenvio(): void

@@ -202,7 +202,10 @@ GO
    Fila e cache do Laravel (config/queue.php e config/cache.php: jobs,
    job_batches, failed_jobs, cache, cache_locks). Mesmos tipos que o Laravel
    gera no SQL Server: string → nvarchar(255), longText/mediumText → nvarchar(max),
-   id() → bigint identity, timestamp → datetime. Só cria se não existir.
+   id() → bigint identity. Exceção: failed_at em datetime2(3), não datetime —
+   o Laravel grava 'Y-m-d H:i:s.v' e o login em português lê isso em datetime
+   como ano-dia-mês (falha no dia > 12 ou grava a data trocada). As datas de
+   jobs/job_batches são int (Unix), sem o problema. Só cria se não existir.
    ----------------------------------------------------------------------------- */
 IF OBJECT_ID(N'dbo.jobs', N'U') IS NULL
 BEGIN
@@ -245,7 +248,7 @@ BEGIN
         [queue]     nvarchar(max) NOT NULL,
         payload     nvarchar(max) NOT NULL,
         exception   nvarchar(max) NOT NULL,
-        failed_at   datetime      NOT NULL CONSTRAINT DF_failed_jobs_failed_at DEFAULT (CURRENT_TIMESTAMP),
+        failed_at   datetime2(3)  NOT NULL CONSTRAINT DF_failed_jobs_failed_at DEFAULT (SYSDATETIME()),
         CONSTRAINT failed_jobs_id_primary PRIMARY KEY CLUSTERED (id),
         CONSTRAINT failed_jobs_uuid_unique UNIQUE NONCLUSTERED (uuid)
     );
@@ -325,6 +328,9 @@ SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_L
        NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION, IS_NULLABLE, COLUMN_DEFAULT
 FROM colunas
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
+-- Esperado: nenhuma coluna com DATA_TYPE = 'datetime' (as datas são datetime2, DATETIME_PRECISION = 3;
+-- jobs/job_batches usam int). Se failed_jobs.failed_at aparecer como datetime, a tabela já existia antes
+-- deste script: me avise antes de a fila rodar (falha de job gravaria a data trocada ou daria erro).
 
 WITH indices AS (
     SELECT OBJECT_NAME(i.object_id) AS tabela, i.name AS indice, i.type_desc,

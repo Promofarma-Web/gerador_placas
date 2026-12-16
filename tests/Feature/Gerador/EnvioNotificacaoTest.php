@@ -131,6 +131,69 @@ class EnvioNotificacaoTest extends TestCase
         $this->assertSame(0, GeradorLote::query()->where('STATUS', LoteStatus::LIBERADO)->count());
     }
 
+    public static function chavesDoEnvQueNaoEnviam(): array
+    {
+        return [
+            'modo com espaço' => ['producao ', 'true'],
+            'modo maiúsculo com espaço' => ['PRODUCAO ', 'true'],
+            'modo desconhecido' => ['produção', 'true'],
+            'modo vazio' => ['', 'true'],
+            'notificar off' => ['producao', 'off'],
+            'notificar vazio' => ['producao', ''],
+            'notificar false' => ['producao', 'false'],
+            'notificar 0' => ['producao', '0'],
+        ];
+    }
+
+    /**
+     * Valores do .env passando pelo config/gerador.php de verdade: modo com espaço ou desconhecido cai em
+     * SOMBRA; notificar_lojas off/vazio/false/0 desliga. Nenhum chega ao serviço.
+     * ('1' é aceito como true pelo filter_var de propósito; coberto no ConfigTest.)
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('chavesDoEnvQueNaoEnviam')]
+    public function test_valores_do_env_fora_do_padrao_nunca_enviam(string $modo, string $notificar): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->configDoEnv($modo, $notificar);
+        $n = $this->notificacaoMontada();
+
+        $this->assertFalse(EnvioNotificacao::podeNotificarLojas());
+        $this->enviar($n);
+
+        Http::assertNothingSent();
+        $this->assertSame(NotificacaoStatus::SOMBRA, $n->fresh()->STATUS);
+        $this->assertSame(0, GeradorLote::query()->where('STATUS', LoteStatus::LIBERADO)->count());
+    }
+
+    /** Controle do teste acima: os valores corretos do .env, pelo mesmo caminho, enviam */
+    public function test_valores_do_env_corretos_enviam(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->configDoEnv('producao', 'true');
+
+        $this->enviar($this->notificacaoMontada());
+
+        Http::assertSentCount(1);
+    }
+
+    /** config('gerador.modo'/'gerador.notificar_lojas') como o config/gerador.php leria do .env */
+    private function configDoEnv(string $modo, string $notificar): void
+    {
+        $repo = \Illuminate\Support\Env::getRepository();
+        $antes = ['GERADOR_MODO' => $repo->get('GERADOR_MODO'), 'GERADOR_NOTIFICAR_LOJAS' => $repo->get('GERADOR_NOTIFICAR_LOJAS')];
+        $repo->set('GERADOR_MODO', $modo);
+        $repo->set('GERADOR_NOTIFICAR_LOJAS', $notificar);
+
+        try {
+            $config = require base_path('config/gerador.php');
+        } finally {
+            foreach ($antes as $chave => $valor) {
+                $valor === null ? $repo->clear($chave) : $repo->set($chave, $valor);
+            }
+        }
+        config(['gerador.modo' => $config['modo'], 'gerador.notificar_lojas' => $config['notificar_lojas']]);
+    }
+
     public function test_notificacao_gravada_em_sombra_nunca_envia(): void
     {
         Http::fake(['*' => Http::response(['id' => 1], 201)]);

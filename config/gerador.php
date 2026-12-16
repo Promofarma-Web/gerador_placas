@@ -19,6 +19,9 @@ return [
 
     'cache_dir' => storage_path('app/cache-imagens'),
     'sombra_dir' => storage_path('app/sombra'),
+    // PDFs de produção gerados fora da transação, antes de irem para public/img com o nome final.
+    // O que sobra aqui é de montagem que falhou (órfão); não é apagado automaticamente.
+    'montando_dir' => storage_path('app/montando'),
 
     'api_concorrencia' => (int) env('TEMPLATE_API_MAX_CONCORRENCIA', 16),
     'api_timeout' => 60,

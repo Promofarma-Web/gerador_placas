@@ -23,6 +23,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -114,10 +115,10 @@ class MontadorLoja
     }
 
     /**
-     * Consolida as linhas dos lotes reservados, gera os PDFs e grava tudo numa transação só em
-     * sqlsrv_secondary: REQUISICOES_* (RequestLogger, ORIGEM_IMPRESSAO da config), caminhos,
-     * GERADOR_LOTE_REQUISICOES, o log M3 e os lotes SUBSTITUIDO/SEM_ITENS. Uma falha não deixa
-     * requisição órfã (os PDFs já gerados ficam no disco, como prevê a spec 8.5).
+     * Consolida as linhas dos lotes reservados, gera os PDFs (fora de transação, em pasta provisória) e
+     * grava tudo numa transação curta em sqlsrv_secondary: REQUISICOES_* (RequestLogger, ORIGEM_IMPRESSAO
+     * da config), caminhos, GERADOR_LOTE_REQUISICOES, o log M3 e os lotes SUBSTITUIDO/SEM_ITENS. Uma falha
+     * não deixa requisição órfã (os PDFs gerados ficam na pasta provisória, como prevê a spec 8.5).
      *
      * Em sombra: PDFs em config('gerador.sombra_dir')/img, sem REQUISICOES_*, sem ligação e sem log M3.
      *
@@ -155,7 +156,7 @@ class MontadorLoja
 
         $conexao = DB::connection('sqlsrv_secondary');
         $registros = $n->MODO === Modo::PRODUCAO
-            ? $conexao->transaction(fn (): array => $this->gravarProducao($conexao, $n, $grupos, $payloads, $substituidos, $semItens))
+            ? $this->gravarProducao($conexao, $n, $grupos, $payloads, $substituidos, $semItens)
             : $this->gerarSombra($conexao, $n, $grupos, $payloads, $substituidos, $semItens);
 
         return [
@@ -234,23 +235,124 @@ class MontadorLoja
     }
 
     /**
+     * Produção em duas fases, para a transação não segurar locks durante a geração dos PDFs (RCSI desligado
+     * no promofarma_api: leitores de REQUISICOES_* — /download, PdfByStoreQuery, passo do job do ERP —
+     * esperariam a geração inteira):
+     *
+     * 1. Fora de transação: gera os PDFs de cada grupo numa pasta provisória da notificação
+     *    (gerador.montando_dir/{NOTIFICACAO_ID}/{grupo}/img), com requisição 0 no nome.
+     * 2. Numa transação curta: REQUISICOES_* (RequestLogger), move cada PDF para public/img com o nome de
+     *    sempre (print-data-loja-tipo-REQUISICAO[-N]_YmdHis.pdf — o que CAMINHO, PATH_PDF, /download e
+     *    a notificação esperam), caminhos, GERADOR_LOTE_REQUISICOES, log M3, lotes e confirmarPosse.
+     *
+     * Se a transação falhar antes do commit, os PDFs já movidos voltam para a pasta provisória: public/img
+     * não fica com arquivo de requisição desfeita. A pasta provisória fica no disco (órfãos aceitos, não
+     * são apagados aqui); um retry gera tudo de novo, com requisições e nomes novos.
+     *
      * @param Collection<int, Collection<int, object>> $grupos
      * @param list<Payload>                            $payloads
      */
     private function gravarProducao(Connection $conexao, GeradorNotificacao $n, Collection $grupos, array $payloads, array $substituidos, array $semItens): array
+    {
+        if ($conexao->transactionLevel() > 0 || DB::connection()->transactionLevel() > 0) {
+            throw new LogicException('MontadorLoja: os PDFs não podem ser gerados dentro de uma transação');
+        }
+
+        $provisorios = $this->gerarProvisorios($n, $grupos, $payloads);
+
+        /** @var array<string, string> $movidos destino em public/img => origem provisória */
+        $movidos = [];
+        $fechado = false;
+
+        try {
+            $registros = $conexao->transaction(function () use ($conexao, $n, $grupos, $payloads, $substituidos, $semItens, $provisorios, &$movidos, &$fechado): array {
+                $registros = $this->gravarRequisicoes($conexao, $n, $grupos, $payloads, $provisorios, $movidos);
+
+                $this->marcarLotes($n, $substituidos, $semItens);
+                $this->confirmarPosse($n);
+                // Daqui em diante só o commit: se ele falhar, não se sabe se gravou, e os PDFs ficam em public/img
+                $fechado = true;
+
+                return $registros;
+            });
+        } catch (Throwable $e) {
+            if (! $fechado) {
+                $this->devolverProvisorios($n, $movidos);
+            }
+
+            throw $e;
+        }
+
+        return $registros;
+    }
+
+    /**
+     * Fase 1, fora de transação: um PDF (ou mais, -N) por grupo na pasta provisória do grupo.
+     * Requisição só em memória, com número 0 (nenhuma requisição real tem 0): o nome final troca só esse número.
+     *
+     * @return list<array{dir: string, paths: list<string>}>
+     */
+    private function gerarProvisorios(GeradorNotificacao $n, Collection $grupos, array $payloads): array
+    {
+        $publica = app()->publicPath();
+        $provisorios = [];
+
+        try {
+            foreach ($grupos as $i => $grupo) {
+                // Uma pasta por grupo: dois grupos do mesmo tipo no mesmo segundo teriam o mesmo nome provisório
+                $raiz = rtrim((string) config('gerador.montando_dir'), '/').'/'.(int) $n->NOTIFICACAO_ID.'/'.$i;
+                app()->usePublicPath($raiz);
+
+                $ficticia = (new RequestGeneratorImage())->forceFill([
+                    'REQUISICAO_GERADOR_PLACAS' => 0,
+                    'LOJA' => (int) $n->LOJA,
+                ]);
+                // isSend = false: nunca dispara o evento antigo de PDF gerado (as listeners dele notificariam sem a trava)
+                $paths = $this->gerador->handle($ficticia, $payloads[$i], false, null, false);
+                $provisorios[] = ['dir' => $raiz.'/img', 'paths' => array_values($paths)];
+            }
+        } finally {
+            app()->usePublicPath($publica);
+        }
+
+        return $provisorios;
+    }
+
+    /**
+     * Fase 2, dentro da transação: grava as requisições e move os PDFs provisórios para public/img com o nome final.
+     *
+     * @param array<string, string> $movidos preenchido com destino => origem de cada PDF movido
+     */
+    private function gravarRequisicoes(Connection $conexao, GeradorNotificacao $n, Collection $grupos, array $payloads, array $provisorios, array &$movidos): array
     {
         $origem = PrintOrigin::from((string) config('gerador.origem_impressao'));
         $registros = [];
         $caminhos = [];
         $ligacoes = [];
         $logs = [];
+        $destinoDir = public_path('img');
+
+        if (! is_dir($destinoDir) && ! mkdir($destinoDir, 0755, true) && ! is_dir($destinoDir)) {
+            throw new RuntimeException("Não foi possível criar {$destinoDir}");
+        }
 
         foreach ($grupos as $i => $grupo) {
             $requisicao = $this->requestLogger->handle($payloads[$i], $origem);
             $id = (int) $requisicao->REQUISICAO_GERADOR_PLACAS;
 
-            // isSend = false: nunca dispara o evento antigo de PDF gerado (as listeners dele notificariam sem a trava)
-            $paths = $this->gerador->handle($requisicao, $payloads[$i], false, null, false);
+            $paths = [];
+            foreach ($provisorios[$i]['paths'] as $provisorio) {
+                $final = $this->nomeFinal($provisorio, $id);
+                $de = $provisorios[$i]['dir'].'/'.$provisorio;
+                $para = $destinoDir.'/'.$final;
+
+                // Mesmo destino já existente só com identity reiniciada; como antes (FPDF Output 'F'), sobrescreve
+                if (! rename($de, $para)) {
+                    throw new RuntimeException("Não foi possível mover o PDF {$de} para {$para}");
+                }
+                $movidos[$para] = $de;
+                $paths[] = $final;
+            }
 
             if ($paths !== []) {
                 /** O mesmo que a listener SavePath grava */
@@ -279,10 +381,30 @@ class MontadorLoja
             }
         }
 
-        $this->marcarLotes($n, $substituidos, $semItens);
-        $this->confirmarPosse($n);
-
         return $registros;
+    }
+
+    /**
+     * Nome provisório (requisição 0) → nome que a loja recebe, igual ao do BatchLabelGenerator com a requisição real:
+     * print-dd-mm-aaaa-LOJA-tipo-0[-N]_YmdHis.pdf → print-dd-mm-aaaa-LOJA-tipo-REQUISICAO[-N]_YmdHis.pdf
+     */
+    private function nomeFinal(string $provisorio, int $requisicao): string
+    {
+        if (preg_match('/\A(print-\d{2}-\d{2}-\d{4}-\d+-[a-z0-9_]+)-0((?:-\d+)?_\d{14}\.pdf)\z/', $provisorio, $m) !== 1) {
+            throw new LogicException("Nome de PDF provisório fora do formato esperado: {$provisorio}");
+        }
+
+        return $m[1].'-'.$requisicao.$m[2];
+    }
+
+    /** Transação desfeita: os PDFs já movidos voltam para a pasta provisória (não ficam em public/img sem requisição) */
+    private function devolverProvisorios(GeradorNotificacao $n, array $movidos): void
+    {
+        foreach ($movidos as $para => $de) {
+            if (! @rename($para, $de)) {
+                Log::warning('gerador.liberar.pdf_orfao', ['notificacao_id' => $n->NOTIFICACAO_ID, 'arquivo' => $para]);
+            }
+        }
     }
 
     /** Sombra: PDFs fora de public/img, nada em REQUISICOES_*, só os status dos lotes */

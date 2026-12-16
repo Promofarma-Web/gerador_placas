@@ -11,7 +11,8 @@ use App\Services\Paper\PaperFactory;
 use App\Services\TemplatePlacas\GenerateImage;
 use Illuminate\Support\Collection;
 
-final class BatchLabelGenerator
+/** Não é final: os testes da fila trocam por um espião que confere a transação durante a geração */
+class BatchLabelGenerator
 {
     private const PER_PAPER = 300;
 

@@ -42,12 +42,14 @@ class LiberarLojaTest extends TestCase
 
     private string $sombra;
 
+    private string $raiz;
+
     protected function setUp(): void
     {
         parent::setUp();
         // Pastas novas por teste (nunca as do projeto); ficam no disco, não são apagadas.
         $base = is_dir('/dev/shm') ? '/dev/shm' : sys_get_temp_dir();
-        $raiz = $base.'/liberar-loja-'.bin2hex(random_bytes(6));
+        $raiz = $this->raiz = $base.'/liberar-loja-'.bin2hex(random_bytes(6));
         $this->publico = $raiz.'/public';
         $this->sombra = $raiz.'/sombra';
         mkdir($this->publico.'/img', 0777, true);
@@ -58,6 +60,7 @@ class LiberarLojaTest extends TestCase
             'gerador.notificar_lojas' => true,
             'gerador.cache_dir' => $raiz.'/cache',
             'gerador.sombra_dir' => $this->sombra,
+            'gerador.montando_dir' => $raiz.'/montando',
             'gerador.log_impressoes' => 'compacto',
             'services.template_placas.url' => self::URL_TEMPLATES,
             'services.notification.url' => self::URL_NOTIFICACAO,
@@ -511,6 +514,107 @@ class LiberarLojaTest extends TestCase
         $this->assertNull($lote->fresh()->NOTIFICACAO_ID);
         $this->assertSame(LoteStatus::PREPARADO, $lote->fresh()->STATUS);
         $this->assertSame([], $this->envios());
+    }
+
+    /**
+     * Espião do BatchLabelGenerator: registra, a cada geração de PDF, o nível de transação das duas
+     * conexões. Com RCSI desligado no promofarma_api, uma transação aberta durante a geração seguraria
+     * os leitores de REQUISICOES_* (/download, PdfByStoreQuery, passo do job do ERP) pelo tempo todo.
+     *
+     * @return \ArrayObject<int, array{api: int, erp: int, isSend: bool}>
+     */
+    private function espiarGerador(): \ArrayObject
+    {
+        $chamadas = new \ArrayObject();
+        $original = app(\App\Services\Generetor\BatchLabelGenerator::class);
+        $this->app->instance(\App\Services\Generetor\BatchLabelGenerator::class, new class($original->image, $chamadas) extends \App\Services\Generetor\BatchLabelGenerator {
+            public function __construct(\App\Services\TemplatePlacas\GenerateImage $image, private \ArrayObject $chamadas)
+            {
+                parent::__construct($image);
+            }
+
+            public function handle(RequestGeneratorImage $logger, Payload $payload, bool $isSend = false, ?int $perPaper = null, bool $notify = true): array
+            {
+                $this->chamadas[] = [
+                    'api' => DB::connection('sqlsrv_secondary')->transactionLevel(),
+                    'erp' => DB::connection('sqlsrv')->transactionLevel(),
+                    'isSend' => $isSend,
+                ];
+
+                return parent::handle($logger, $payload, $isSend, $perPaper, $notify);
+            }
+        });
+
+        return $chamadas;
+    }
+
+    public function test_pdf_e_gerado_fora_de_transacao_e_o_link_aponta_para_o_arquivo_final(): void
+    {
+        $this->fakeHttp();
+        $this->cicloDasSete();
+        $this->lote('2026-12-15 23:00:00');
+        $this->lote('2026-12-15 23:00:00', ['PRODUTO' => 2002, 'ID_TEMPLATE' => 91]);
+        $chamadas = $this->espiarGerador();
+
+        $this->rodar();
+
+        $this->assertCount(2, $chamadas);
+        foreach ($chamadas as $c) {
+            $this->assertSame(0, $c['api'], 'PDF gerado com transação aberta no promofarma_api');
+            $this->assertSame(0, $c['erp'], 'PDF gerado com transação aberta no ERP');
+            $this->assertFalse($c['isSend']);
+        }
+
+        // Nome que a loja recebe: o mesmo de sempre, com o número da requisição gravada
+        $requisicoes = RequestGeneratorImage::query()->orderBy('REQUISICAO_GERADOR_PLACAS')->get();
+        $this->assertCount(2, $requisicoes);
+        config(['app.key' => 'base64:'.base64_encode(random_bytes(32))]); // só para a rota web do /download
+        foreach ($requisicoes as $r) {
+            $caminho = $this->api()->table('REQUISICOES_GERADOR_PLACA_CAMINHOS')->where('REQUISICAO_GERADOR_PLACAS', $r->REQUISICAO_GERADOR_PLACAS)->sole()->CAMINHO;
+            $this->assertMatchesRegularExpression('/\Aprint-16-12-2026-8-[a-z_]+-'.$r->REQUISICAO_GERADOR_PLACAS.'_\d{14}\.pdf\z/', $caminho);
+            $this->assertFileExists($this->publico.'/img/'.$caminho);
+            $this->assertSame(public_path('img/'.$caminho), $r->PATH_PDF);
+            $this->assertStringContainsString($caminho, $this->envios()[0][0]['content']);
+            $this->get('/download/'.$caminho)->assertOk();
+        }
+        $this->assertCount(2, glob($this->publico.'/img/*.pdf'), 'Nenhum PDF provisório em public/img');
+    }
+
+    public function test_falha_depois_da_geracao_nao_grava_requisicao_e_o_retry_grava_uma_vez(): void
+    {
+        $this->fakeHttp();
+        $this->cicloDasSete();
+        $lote = $this->lote('2026-12-15 23:00:00');
+        $chamadas = $this->espiarGerador();
+        // O log M3 é gravado dentro da transação, depois das requisições: sem a tabela, a gravação falha
+        Schema::connection('sqlsrv_secondary')->rename('LOG_IMPRESSOES_PLACAS', 'LOG_FORA');
+
+        try {
+            $this->rodar();
+            $this->fail('A gravação devia falhar.');
+        } catch (\Illuminate\Database\QueryException) {
+        }
+
+        $this->assertCount(1, $chamadas, 'O PDF foi gerado antes da falha');
+        $this->assertSame(0, $chamadas[0]['api']);
+        $this->assertSame(0, RequestGeneratorImage::query()->count());
+        $this->assertSame(0, $this->api()->table('REQUISICOES_GERADOR_PLACAS_PRODUTOS')->count());
+        $this->assertSame(0, $this->api()->table('REQUISICOES_GERADOR_PLACA_CAMINHOS')->count());
+        $this->assertSame(0, $this->api()->table('GERADOR_LOTE_REQUISICOES')->count());
+        $this->assertSame([], glob($this->publico.'/img/*.pdf'), 'PDF de requisição desfeita não fica em public/img');
+        $this->assertSame([], $this->envios());
+
+        // Redelivery: grava uma vez só e envia o arquivo que existe
+        Schema::connection('sqlsrv_secondary')->rename('LOG_FORA', 'LOG_IMPRESSOES_PLACAS');
+        $this->rodar();
+
+        $this->assertSame(1, RequestGeneratorImage::query()->count());
+        $caminho = $this->api()->table('REQUISICOES_GERADOR_PLACA_CAMINHOS')->sole()->CAMINHO;
+        $this->assertFileExists($this->publico.'/img/'.$caminho);
+        $this->assertSame(1, $this->api()->table('GERADOR_LOTE_REQUISICOES')->count());
+        $this->assertCount(1, $this->envios());
+        $this->assertStringContainsString($caminho, $this->envios()[0][0]['content']);
+        $this->assertSame(LoteStatus::LIBERADO, $lote->fresh()->STATUS);
     }
 
     public function test_erro_4xx_reenvia_sem_remontar(): void

@@ -51,6 +51,7 @@ class ComandosTest extends TestCase
             'gerador.notificar_lojas' => false,
             'gerador.cache_dir' => $this->raiz.'/cache',
             'gerador.sombra_dir' => $this->raiz.'/sombra',
+            'gerador.montando_dir' => $this->raiz.'/montando',
             'services.notification.url' => 'http://notificacao.test/api/v1',
         ]);
         $this->usarBancoGerador();

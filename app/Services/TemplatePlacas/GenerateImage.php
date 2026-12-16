@@ -6,7 +6,9 @@ namespace App\Services\TemplatePlacas;
 
 use App\Dto\Payload;
 use App\Dto\PayloadProduct;
+use GuzzleHttp\Psr7\Response as Psr7Response;
 use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -96,7 +98,16 @@ final class GenerateImage
         $falhas = $this->request($pending);
 
         if ($falhas !== []) {
-            throw new RuntimeException(reset($falhas));
+            $key = array_key_first($falhas);
+            $produto = $payload->payloads[array_search($key, $keys, true)]->product;
+
+            throw new RuntimeException(sprintf(
+                'Falha ao gerar a imagem do produto %d (chave %s; %d no total): %s',
+                $produto,
+                $key,
+                count($falhas),
+                $falhas[$key],
+            ));
         }
 
         $results = [];
@@ -137,25 +148,41 @@ final class GenerateImage
         $concurrency = max(1, (int) config('gerador.api_concorrencia'));
         $timeout = (int) config('gerador.api_timeout');
 
-        /** O segundo argumento do Http::pool é a janela: uma requisição nova entra assim que outra termina */
-        $responses = Http::pool(fn (Pool $pool): array => array_map(
-            fn (string $key, array $body) => $pool->as($key)
-                ->baseUrl(config('services.template_placas.url'))
-                ->timeout($timeout)
-                ->acceptJson()
-                /** format=jpg: a API devolve JPEG pronto; fora da chave do cache */
-                ->post('/generate-image-product', [...$body, 'format' => 'jpg', 'quality' => self::JPEG_QUALITY]),
-            array_keys($bodies),
-            $bodies,
-        ), $concurrency);
-
         $falhas = [];
 
+        /**
+         * O segundo argumento do Http::pool é a janela: uma requisição nova entra assim que outra termina.
+         * Cada imagem é gravada no cache por afterResponse, assim que chega; o pool só guarda um marcador
+         * vazio no lugar da resposta, então a memória não cresce com o número de etiquetas.
+         */
+        $responses = Http::pool(function (Pool $pool) use ($bodies, $timeout, &$falhas): array {
+            return array_map(
+                function (string $key, array $body) use ($pool, $timeout, &$falhas) {
+                    return $pool->as($key)
+                    ->baseUrl(config('services.template_placas.url'))
+                    ->timeout($timeout)
+                    ->acceptJson()
+                    ->afterResponse(function (Response $response) use ($key, &$falhas): Response {
+                        try {
+                            $this->toCache($key, $this->toJpeg($this->image($response)));
+                        } catch (\Throwable $th) {
+                            $falhas[$key] = $th->getMessage();
+                        }
+
+                        return new Response(new Psr7Response(204));
+                    })
+                    /** format=jpg: a API devolve JPEG pronto; fora da chave do cache */
+                    ->post('/generate-image-product', [...$body, 'format' => 'jpg', 'quality' => self::JPEG_QUALITY]);
+                },
+                array_keys($bodies),
+                $bodies,
+            );
+        }, $concurrency);
+
+        /** Falha de conexão chega como exceção no lugar da resposta (não passa pelo afterResponse) */
         foreach ($responses as $key => $response) {
-            try {
-                $this->toCache((string) $key, $this->toJpeg($this->image($response)));
-            } catch (\Throwable $th) {
-                $falhas[(string) $key] = $th->getMessage();
+            if ($response instanceof \Throwable) {
+                $falhas[(string) $key] = 'Invalid response for api: '.$response->getMessage();
             }
         }
 
@@ -187,7 +214,13 @@ final class GenerateImage
      */
     private function toJpeg(string $dataUrl): string
     {
-        $bytes = base64_decode(substr($dataUrl, (int) strpos($dataUrl, ',') + 1), true);
+        $virgula = strpos($dataUrl, ',');
+
+        if ($virgula === false) {
+            throw new RuntimeException('Invalid image returned by api');
+        }
+
+        $bytes = base64_decode(substr($dataUrl, $virgula + 1), true);
 
         if ($bytes === false || $bytes === '') {
             throw new RuntimeException('Invalid image returned by api');

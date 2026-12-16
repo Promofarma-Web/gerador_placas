@@ -195,4 +195,60 @@ class GenerateImageTest extends TestCase
         Http::assertSent(fn (Request $request): bool => $request->url() === 'http://templates.test/generate-image-product'
             && $request['format'] === 'jpg');
     }
+
+    public function test_grava_cada_imagem_ao_chegar_sem_esperar_o_fim_do_pool(): void
+    {
+        // Janela de 1: ao atender a requisição N, as N-1 anteriores já devem estar gravadas no cache.
+        // Se a gravação só acontecesse depois do pool (como antes), todas as contagens seriam 0.
+        config(['gerador.api_concorrencia' => 1]);
+        $vistos = [];
+        Http::fake(function () use (&$vistos) {
+            $vistos[] = count(glob($this->cache.'/*.jpg'));
+
+            return $this->resposta($this->jpegBytes());
+        });
+
+        $r = app(GenerateImage::class)->aquecer([
+            $this->payload(array_map(fn (int $p): array => ['product' => $p], range(1, 4))),
+        ]);
+
+        $this->assertSame([0, 1, 2, 3], $vistos);
+        $this->assertSame(4, $r['downloaded']);
+        foreach (glob($this->cache.'/*.jpg') as $arquivo) {
+            $this->assertSame($this->jpegBytes(), file_get_contents($arquivo));
+        }
+    }
+
+    public function test_falha_de_conexao_vira_falha_da_chave(): void
+    {
+        Http::fake(fn (Request $request) => ($request['payload']['product'] ?? null) === 2
+            ? throw new \Illuminate\Http\Client\ConnectionException('timeout simulado')
+            : $this->resposta($this->jpegBytes()));
+
+        $r = app(GenerateImage::class)->aquecer([$this->payload([['product' => 1], ['product' => 2]])]);
+
+        $this->assertSame(1, $r['downloaded']);
+        $this->assertSame(1, $r['failed']);
+        $this->assertStringContainsString('timeout simulado', array_values($r['falhas'])[0]);
+    }
+
+    public function test_excecao_de_caminhos_nomeia_o_produto(): void
+    {
+        Http::fake(['*' => Http::response('erro', 500)]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/produto 77 /');
+
+        app(GenerateImage::class)->caminhos($this->payload([['product' => 77]]));
+    }
+
+    public function test_data_url_sem_virgula_e_invalida(): void
+    {
+        Http::fake(['*' => Http::response(['status' => 'success', 'image' => 'semvirgula'])]);
+
+        $r = app(GenerateImage::class)->aquecer([$this->payload([['product' => 1]])]);
+
+        $this->assertSame(1, $r['failed']);
+        $this->assertStringContainsString('Invalid image', array_values($r['falhas'])[0]);
+    }
 }

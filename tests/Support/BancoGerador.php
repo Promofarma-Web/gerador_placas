@@ -84,7 +84,8 @@ trait BancoGerador
             $t->integer('LOJA')->nullable();
             $t->string('PATH_PDF', 500)->nullable();
             $t->integer('TOTAL_PRODUTOS')->nullable();
-            $t->boolean('DOWNLOAD_REALIZADO')->default(false);
+            // Produção grava 'S' ao baixar (DownloadPdfQuery); pendente é nulo
+            $t->string('DOWNLOAD_REALIZADO', 1)->nullable();
             $t->string('ORIGEM_IMPRESSAO', 20)->nullable();
         });
         $api->create('REQUISICOES_GERADOR_PLACAS_PRODUTOS', function (Blueprint $t) {

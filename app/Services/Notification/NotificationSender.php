@@ -6,19 +6,22 @@ namespace App\Services\Notification;
 
 use App\Dto\Notification;
 use Illuminate\Support\Facades\Http;
-use RuntimeException;
 
 final class NotificationSender
 {
+    /**
+     * Resposta 4xx/5xx vira NotificationRejectedException (subclasse de RuntimeException, como antes).
+     * Timeout e conexão caída sobem como Illuminate\Http\Client\ConnectionException, sem embrulho:
+     * quem chama precisa distinguir "recusada" de "não sei se chegou".
+     */
     public function send(Notification $notification): mixed
     {
-        $response = Http::baseUrl(config('services.notification.url'))->post(
-            '/notifications',
-            $notification->toArray(),
-        );
+        $response = Http::baseUrl(config('services.notification.url'))
+            ->timeout((int) config('services.notification.timeout', 30))
+            ->post('/notifications', $notification->toArray());
 
         if ($response->failed()) {
-            throw new RuntimeException('Failed to request');
+            throw new NotificationRejectedException($response->status(), mb_substr($response->body(), 0, 500));
         }
 
         return $response->json();

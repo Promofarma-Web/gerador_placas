@@ -2,11 +2,16 @@
 
 namespace Tests\Support;
 
+use App\Enums\Gerador\LoteOrigem;
+use App\Enums\Gerador\LoteStatus;
+use App\Enums\Gerador\Modo;
+use App\Models\Gerador\GeradorCiclo;
+use App\Models\Gerador\GeradorLoja;
+use App\Models\Gerador\GeradorLote;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Fábrica de dados de teste. lote()/ciclo()/loja() entram na Tarefa 3,
- * quando os modelos GERADOR_* existirem.
+ * Fábrica de dados de teste.
  */
 class Fabrica
 {
@@ -27,5 +32,29 @@ class Fabrica
             'CRIADO_EM' => now()->format('Y-m-d H:i:s'),
             ...$campos,
         ], 'ID');
+    }
+
+    /** Cria um lote (padrão: PENDENTE, PRODUCAO, GONDOLA, loja 8). */
+    public static function lote(array $campos = []): GeradorLote
+    {
+        return GeradorLote::create([
+            'LOTE_ERP' => random_int(1, 999999999),
+            'LOJA' => 8,
+            'ORIGEM' => LoteOrigem::GONDOLA,
+            'MODO' => Modo::PRODUCAO,
+            'STATUS' => LoteStatus::PENDENTE,
+            'PUBLICADO_EM' => now(),
+            ...$campos,
+        ]);
+    }
+
+    public static function ciclo(string $inicio, string $fim): GeradorCiclo
+    {
+        return GeradorCiclo::create(['INICIO' => $inicio, 'FIM' => $fim]);
+    }
+
+    public static function loja(int $loja, string $hora = '07:00'): GeradorLoja
+    {
+        return GeradorLoja::create(['LOJA' => $loja, 'HORA_LIBERACAO' => $hora, 'ATIVA' => 'S']);
     }
 }

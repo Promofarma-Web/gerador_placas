@@ -25,9 +25,6 @@ trait BancoGerador
             DB::reconnect($conexao);
         }
 
-        // Models sem $connection (ex.: Logs) caem aqui; em produção LOG_IMPRESSOES_PLACAS fica em promofarma_api.
-        config(['database.default' => 'sqlsrv_secondary']);
-
         $this->criarTabelasErp();
         $this->criarTabelasApi();
     }

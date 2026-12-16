@@ -1,6 +1,9 @@
 SET NOEXEC ON;
 -- =============================================================================
 -- 099b_remocoes_SO_COM_OK.sql — REMOÇÕES DEFINITIVAS. SÓ COM OK DO LUCAS.
+-- ATENÇÃO: o SET NOEXEC ON da linha 1 continua valendo na aba. Depois de abrir
+-- este arquivo, rode SET NOEXEC OFF; ou feche a aba antes de usar outro script
+-- nela (senão o outro script só compila e não faz nada, sem erro).
 -- -----------------------------------------------------------------------------
 -- ORDEM DOS SCRIPTS
 --   fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')

@@ -32,7 +32,8 @@
 
    GUARDAR A SAÍDA "ANTES"
      O script mostra a agenda como está antes de mudar. SALVAR essa saída
-     (copiar a grade ou "Salvar resultados como"): é a referência do 099 se a
+     (copiar a grade ou "Salvar resultados como") da PRIMEIRA execução na
+     virada — numa segunda execução o "antes" já é a agenda nova. É a referência do 099 se a
      agenda real for diferente da que o 099 recoloca (30 min, 07:00–23:59).
      Conferir no app: com @COM_D1 = 0, o vigia precisa de
      GERADOR_VIGIA_CICLO_INICIO=07:00 (senão alerta "ciclo atrasado" de

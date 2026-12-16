@@ -25,6 +25,9 @@ trait BancoGerador
             DB::reconnect($conexao);
         }
 
+        // Models sem $connection (ex.: Logs) caem aqui; em produção LOG_IMPRESSOES_PLACAS fica em promofarma_api.
+        config(['database.default' => 'sqlsrv_secondary']);
+
         $this->criarTabelasErp();
         $this->criarTabelasApi();
     }
@@ -34,8 +37,14 @@ trait BancoGerador
         $erp = Schema::connection('sqlsrv');
 
         foreach (['ETIQUETA_PLACAS_RESULTADO', 'ETIQUETA_PLACAS_RESULTADO_CONTROLE'] as $tabela) {
-            $erp->create($tabela, function (Blueprint $t) {
-                $t->increments('ID');
+            $controle = $tabela === 'ETIQUETA_PLACAS_RESULTADO_CONTROLE';
+            $erp->create($tabela, function (Blueprint $t) use ($controle) {
+                if ($controle) {
+                    $t->increments('ID_CONTROLE');
+                    $t->integer('ID')->nullable();
+                } else {
+                    $t->increments('ID');
+                }
                 $t->decimal('IMPRESSAO_ETIQUETA_PLACA', 15, 0)->nullable();
                 $t->integer('LOJA')->nullable();
                 $t->integer('PRODUTO')->nullable();

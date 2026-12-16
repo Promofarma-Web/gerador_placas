@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Logs;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
@@ -35,5 +36,12 @@ class BancoGeradorTest extends TestCase
         $this->expectException(\RuntimeException::class);
 
         Http::get('http://notificacao_http/x');
+    }
+
+    public function test_logs_grava_na_conexao_do_gerador(): void
+    {
+        Logs::create(['DATA_EXECUCAO' => '16-12-2026', 'COMANDO_EXECUTADO' => 'teste']);
+
+        $this->assertSame(1, DB::connection('sqlsrv_secondary')->table('LOG_IMPRESSOES_PLACAS')->count());
     }
 }

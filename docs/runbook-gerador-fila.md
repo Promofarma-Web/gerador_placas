@@ -125,6 +125,25 @@ grep -E '^(QUEUE_CONNECTION|DB_QUEUE_CONNECTION|DB_QUEUE_RETRY_AFTER|CACHE_STORE
 Nada desta fase chega às lojas, ao PriceHub ou à lista de "pendentes de download". O timer continua sendo a produção.
 Na sombra, a fila gera PDFs em `storage/app/sombra/` (fora da pasta pública) e grava notificações com status `SOMBRA`.
 
+**Espaço em disco da sombra.** Os PDFs de `storage/app/sombra/img/` **não** são limpos pelo `gerador:limpar-cache`
+(ele só mexe nos `.jpg` de `storage/app/cache-imagens`), nem por nada da fila: ficam até você decidir. Crescem todo
+dia, sem parar, enquanto a sombra roda: um PDF por loja × tipo de etiqueta × liberação, e cada PDF carrega os JPEG
+das etiquetas daquele dia. Ordem de grandeza por dia ≈ itens que a fila soltou no dia (bloco E do 090,
+`linhas_fila`) × tamanho médio de uma etiqueta. Para medir de verdade (só leitura), no fim do primeiro dia:
+
+```bash
+du -sh storage/app/sombra/img
+```
+
+```bash
+find storage/app/cache-imagens -name '*.jpg' -printf '%s\n' | awk '{s+=$1; n++} END {if (n) printf "%.0f KB por etiqueta (media de %d)\n", s/n/1024, n}'
+```
+
+O `du` do primeiro dia é o crescimento diário; 2 dias úteis de sombra ≈ o dobro (o fim de semana soma o que o job
+publicar). Confira o espaço livre com `df -h storage/app`. **Quando limpar é decisão sua**: nada apaga esses
+arquivos sozinho, e este runbook não traz comando de limpeza — se quiser liberar o espaço, me peça e eu mando o
+comando exato para o seu "pode". O mesmo vale para `storage/app/montando/` (ver 5.5).
+
 ### 2.1 Scripts, nesta ordem (SSMS)
 
 De preferência fora de 07:00–07:30 (pico do job). Antes de cada script, rode o bloco **ANTES** que ele traz.
@@ -404,12 +423,61 @@ sudo journalctl -u gerador-placas-recover.service --since today --no-pager -o sh
 docker compose up -d gerador_placas_scheduler gerador_placas_worker
 ```
 
+**6) Conferir o que ficou da produção** — sempre, logo depois da volta atrás. Ver 4.1 e 4.2 abaixo.
+
 **Só se for preciso:**
 - **`040_proc_passo1_d1_volta.sql`** — tira o D1. O 099 não tira, porque o D1 não atrapalha o fluxo antigo.
   Antes dele a agenda precisa começar às 07:00 (o 099 já faz isso). Primeiro com `@SO_MOSTRAR = 1`, depois `0`.
 - **`099b_remocoes_SO_COM_OK.sql`** — remoções definitivas (passo publicar, tabelas novas, índice). **Não faz parte
   da volta atrás.** Só com o seu "pode" explícito. A primeira linha é `SET NOEXEC ON`, que continua valendo na aba:
   feche a aba depois (ou rode `SET NOEXEC OFF;`) antes de usar outro script nela.
+
+### 4.1 Lotes `PRODUCAO` que ficaram pendentes (antes de qualquer nova virada)
+
+Com o `.env` em `sombra`, a fila não toca nos lotes e notificações gravados em `PRODUCAO`: o que não tinha sido
+liberado **fica parado** (`PENDENTE`, `PREPARANDO`, `PREPARADO`, `ERRO`) — inclusive lote preso numa notificação
+que virou `SOMBRA` depois da volta atrás. Nada disso sai sozinho enquanto o modo for `sombra`.
+
+**O risco está na segunda virada:** ao voltar para `GERADOR_MODO=producao`, o despachante pega esses lotes antigos
+(e as notificações `ERRO` com tentativa sobrando) e solta na primeira liberação — com preço de dias atrás.
+Por isso, **antes de uma nova virada**, confira com o `090_acompanhamento.sql`:
+
+1. **Bloco B**, com `@MODO = 'PRODUCAO'` e trocando, só nessa aba, a linha do `@inicio_hoje` pelo dia da
+   primeira virada, por exemplo:
+   `DECLARE @inicio_hoje datetime2(3) = '2026-12-17T00:00:00';`
+   ✅ Bom: `pendente`, `preparando`, `preparado` e `erro` = 0 em todas as lojas.
+2. **Bloco C**, com a mesma troca de data e `@MODO = 'PRODUCAO'`: notificações `ERRO`, `MONTANDO`, `ENVIO_INCERTO`
+   ou `SOMBRA` são as que ficaram no meio.
+3. Para cada loja com algo diferente de 0: **bloco F** com `@LOJA` e a mesma troca de data (lote a lote, com a
+   notificação de cada um).
+
+Me mande as grades B, C e F. **A decisão é sua, lote a lote** (soltar, se o preço ainda vale, ou deixar de fora): eu
+preparo o script para o seu "pode". Nunca suba a segunda virada com lote `PRODUCAO` pendente sem essa conferência,
+e nunca "solte tudo" para limpar a fila.
+
+### 4.2 Volta atrás depois das 07:00, com a liberação da manhã pela metade
+
+Se a volta atrás foi depois das 07:00 e só parte das lojas recebeu a `MANHA`, há um buraco: os itens que
+**nasceram ontem depois do corte** (`@CORTE` da virada, 3.3) estavam só na fila. O timer não os pega de volta — o
+passo "Registro controle diario" só leva `CRIADO_EM` de **hoje** (é o filtro do Marcos; ver 2.3). Resultado: as
+lojas que **não** receberam a `MANHA` ficam sem as placas desses itens.
+
+Como ver, por loja (`090_acompanhamento.sql`, só leitura):
+
+1. **Bloco D** com `@MODO = 'PRODUCAO'`: lojas com `SEM NOTIFICACAO MANHA` ou com `enviada_em` vazio (a `MANHA`
+   não saiu; o status dela — `ERRO`, `ENVIO_INCERTO`, `MONTANDO` — está no bloco C) são as candidatas.
+2. **Bloco F** de cada candidata, trocando o `@inicio_hoje` para ontem
+   (`DECLARE @inicio_hoje datetime2(3) = '2026-12-17T00:00:00';` — a data de ontem): os lotes com `MODO = PRODUCAO`,
+   `PUBLICADO_EM` **de ontem** (e os do primeiro ciclo depois da meia-noite, que podem trazer linhas de ontem) e
+   `STATUS` diferente de `LIBERADO`, `SUBSTITUIDO` e `SEM_ITENS` são os itens que a loja não recebeu e o timer não
+   vai mandar.
+3. Loja que recebeu a `MANHA` (`ENVIADA`): os itens de ontem chegaram. Os nascidos hoje podem vir de novo pelo
+   timer (placa repetida, sem falta de placa).
+
+O que fazer: me mande a lista (loja e `LOTE_ID`) do passo 2. **Não religue a produção da fila para "terminar a
+manhã"**: ela soltaria também os lotes de hoje, que o timer já está soltando (placa repetida), e voltaria a mandar
+aviso para todas as lojas pendentes. Com a lista, você decide: eu preparo a liberação só desses lotes para o seu
+"pode", ou você avisa as lojas para gerar esses itens pela tela de impressão. Nada é solto automaticamente.
 
 ---
 
@@ -517,8 +585,13 @@ docker compose exec gerador_placas_php php artisan gerador:reenviar 123 --confir
 
 ### 5.5 Limites e cuidados
 
-- **RCSI desligado no PROMOFARMA_API:** enquanto uma loja está sendo liberada, quem lê as requisições (PriceHub,
-  `/download`) pode esperar alguns segundos. É esperado; não mude a opção do banco.
+- **RCSI desligado no PROMOFARMA_API:** os PDFs são gerados **fora** de transação; a transação de cada loja só
+  segura as gravações das requisições (milissegundos a poucos segundos em loja grande). Quem lê as requisições
+  (PriceHub, `/download`, o passo do job) pode esperar esse tanto. É esperado; não mude a opção do banco.
+- **`storage/app/montando/`:** os PDFs de produção nascem aqui e vão para `public/img` com o nome final quando as
+  requisições são gravadas. O que sobra nesta pasta é de montagem que falhou e foi refeita (órfão, nenhuma loja
+  recebeu link para ele). Não é limpo sozinho; confira com `du -sh storage/app/montando` de vez em quando e me
+  peça o comando se quiser liberar espaço.
 - **O vigia só olha os últimos 2 dias** para alertas de notificação e de `ERRO`. Algo mais antigo não aparece no log:
   use o `gerador:status --data=...` ou o 090.
 - **Lote de produção com `GERADOR_NOTIFICAR_LOJAS=false` fica em `PREPARADO` para sempre** (notificação `SOMBRA`,
@@ -649,4 +722,4 @@ Me mande o retorno de V1 a V7 (OK ou o print). A virada só conta como fechada d
 
 Nenhum gate pôde ser medido neste ambiente: a imagem de teste não tem driver de cobertura, não há ferramenta de complexidade PHP instalada, o medidor de dependências não lê PHP e o app não estava no ar para o teste de carga. Os comandos para medir cada gate estão em `docs/qualidade/relatorio.md`. Antes da virada, rode pelo menos a cobertura.
 
-Suíte de testes: 169 testes, 1 skip (GD).
+Suíte de testes: 186 testes, 1 skip (GD) — depois da onda de correções da revisão final (16/12/2026).

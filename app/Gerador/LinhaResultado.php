@@ -47,6 +47,13 @@ final class LinhaResultado
     {
         $item = (object) array_change_key_case(get_object_vars($linha), CASE_UPPER);
 
+        /** Colunas CHAR do SQL Server podem vir completadas com espaços à direita */
+        foreach (['PROCFIT_TIPO', 'TIPO_FOLHA'] as $coluna) {
+            if (isset($item->$coluna) && is_string($item->$coluna)) {
+                $item->$coluna = trim($item->$coluna);
+            }
+        }
+
         $item->TIPO_TEMPLATE = match (true) {
             in_array((int) $item->ID_TEMPLATE, [91, 92, 93]) => 1,
             in_array((int) $item->ID_TEMPLATE, [94, 95]) => 3,

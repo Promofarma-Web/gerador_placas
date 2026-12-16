@@ -128,7 +128,7 @@ class RegraLiberacaoTest extends TestCase
 
     public function test_h_vazio_ou_invalido_lanca_excecao(): void
     {
-        foreach (['', 'abc', '25:00', '7h'] as $h) {
+        foreach (['', 'abc', '25:00', '7h', "07:00\n"] as $h) {
             $agora = $this->t('2026-12-16 10:05');
             try {
                 $this->regra()->liberavel($agora, $agora->startOfDay(), $h, null, $agora);
@@ -137,6 +137,23 @@ class RegraLiberacaoTest extends TestCase
                 $this->assertStringContainsString("'{$h}'", $e->getMessage());
             }
         }
+    }
+
+    public function test_hora_com_um_digito_equivale_a_dois(): void
+    {
+        $agora = $this->t('2026-12-16 07:05');
+        $publicado = $this->t('2026-12-15 23:00');
+
+        $this->assertSame(NotificacaoTipo::MANHA, $this->regra()->tipo($publicado, '7:00', $agora));
+        $this->assertFalse($this->regra()->liberavel($publicado, $agora->startOfDay(), '7:00', null, $agora));
+        $this->assertTrue($this->regra()->liberavel($publicado, $agora->startOfDay(), '7:00', $this->t('2026-12-16 07:04'), $agora));
+    }
+
+    public function test_h_invalido_lanca_mesmo_com_promocao_futura(): void
+    {
+        $agora = $this->t('2026-12-16 10:05');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->regra()->liberavel($agora, $this->t('2026-12-17 00:00'), 'abc', null, $agora);
     }
 
     public function test_fuso_diferente_e_convertido_para_o_de_agora(): void

@@ -38,6 +38,8 @@ class RegraLiberacao
         ?CarbonImmutable $fimPrimeiroCicloAposH,
         CarbonImmutable $agora,
     ): bool {
+        $this->analisarHora($horaLoja); // valida H antes de qualquer retorno antecipado
+
         $tz = $agora->getTimezone();
         $publicadoEm = $publicadoEm->setTimezone($tz);
         $liberarAPartir = $liberarAPartir->setTimezone($tz);
@@ -64,6 +66,8 @@ class RegraLiberacao
 
     public function tipo(CarbonImmutable $publicadoEm, string $horaLoja, CarbonImmutable $agora): NotificacaoTipo
     {
+        $this->analisarHora($horaLoja);
+
         $publicadoEm = $publicadoEm->setTimezone($agora->getTimezone());
         [$inicio, $fim] = $this->janela($publicadoEm, $horaLoja);
 
@@ -86,7 +90,7 @@ class RegraLiberacao
     /** @return array{0: int, 1: int, 2: int} */
     private function analisarHora(string $horaLoja): array
     {
-        if (! preg_match('/^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/', $horaLoja, $mt)
+        if (! preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\z/', $horaLoja, $mt)
             || (int) $mt[1] > 23 || (int) $mt[2] > 59 || (int) ($mt[3] ?? 0) > 59) {
             throw new \InvalidArgumentException("Hora da loja inválida: '{$horaLoja}'");
         }

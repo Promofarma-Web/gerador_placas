@@ -16,6 +16,11 @@ A lógica de decisão (consolidação e regra de liberação) fica em classes pu
 
 ## Restrições globais
 
+- **NENHUMA NOTIFICAÇÃO REAL PARA LOJA. Nunca, em nenhuma tarefa.** (exigência do Lucas, 16/12)
+  - Nos testes, `Tests\TestCase::setUp()` chama `Http::preventStrayRequests()`: toda chamada HTTP sem `Http::fake` falha. Nenhum teste chama o `NotificationSender` real.
+  - Em produção, o envio da fila só acontece com `config('gerador.modo') === 'producao'` **e** `config('gerador.notificar_lojas') === true` (`GERADOR_NOTIFICAR_LOJAS`, padrão `false`). Se faltar qualquer uma das duas, `EnvioNotificacao` não chama o sender e marca `SOMBRA`.
+  - Nenhum agente roda `artisan`, `docker compose up`, `curl` ou qualquer outro comando contra o servidor de produção, o serviço de notificação ou a API de templates real. Deploy e virada são do Lucas.
+
 - **Nenhum agente executa SQL em banco real.** Todo DDL, job ou procedure vai como script em `database/sql/` para o Lucas rodar no SSMS. Cada script leva a consulta de validação de antes e depois e o script de volta atrás.
 - **SQL dos scripts:** CTE (`WITH`) em cada etapa, nunca `SELECT *`, nunca subconsulta dentro de agregação (Msg 130), filtro sargável (`col >= @ini AND col < @fim`, sem função na coluna).
 - **Nunca apagar nada sem ok explícito do Lucas.** Não vale para arquivo criado pela própria tarefa na mesma tarefa. Nada de `rm -rf`, `git clean`, `DROP`, `TRUNCATE` ou `DELETE` em dado real. Os `DROP` dos scripts de volta atrás são entregues, não executados.
@@ -95,7 +100,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 1:** escrever `scripts/testar.sh`: `docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/app" -w /app composer:2 sh -c '[ -d vendor ] || composer install -q --ignore-platform-reqs; php vendor/bin/phpunit "$@"'`, repassando os argumentos.
 - [ ] **Passo 2:** escrever `tests/Feature/BancoGeradorTest::test_cria_as_duas_conexoes_isoladas`. Inserir uma linha com `Fabrica::resultado()` em `sqlsrv` e conferir que `DB::connection('sqlsrv')->table('ETIQUETA_PLACAS_RESULTADO')->count() === 1` e que a tabela não existe em `sqlsrv_secondary`.
 - [ ] **Passo 3:** rodar `scripts/testar.sh --filter BancoGeradorTest`. Esperado: FAIL (trait inexistente).
-- [ ] **Passo 4:** implementar o trait e a fábrica. Criar `tests/Unit/.gitkeep`, porque o `phpunit.xml` referencia a pasta.
+- [ ] **Passo 4:** implementar o trait e a fábrica. Em `tests/TestCase.php`, `setUp()` chama `Http::preventStrayRequests()`. Escrever `test_http_sem_fake_falha` (um `Http::get('http://notificacao_http/x')` sem fake lança exceção). Criar `tests/Unit/.gitkeep`, porque o `phpunit.xml` referencia a pasta.
 - [ ] **Passo 5:** rodar `scripts/testar.sh`. Esperado: PASS, incluindo os 8 testes do `/visualizar` se a branch do PR #45 já estiver na base.
 - [ ] **Passo 6:** commit `":test base de testes com SQLite para as duas conexões"`.
 
@@ -136,6 +141,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - Produz:
   - `config('gerador')`:
     - `modo` (`GERADOR_MODO`, `sombra`);
+    - `notificar_lojas` (`GERADOR_NOTIFICAR_LOJAS`, `false`), a segunda chave do envio;
     - `origem_impressao` (`GERADOR_ORIGEM_IMPRESSAO`, `FILA`);
     - `janela_inicio` (`GERADOR_JANELA_INICIO`, `22:00`);
     - `hora_liberacao_padrao` (`07:00`);
@@ -156,7 +162,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
     - `Modo::atual(): Modo` lê a configuração.
   - Modelos em `sqlsrv_secondary`, sem timestamps, com cast para os enums e as datas. `GeradorLote` tem `belongsTo` para `GeradorNotificacao` e `GeradorCiclo`.
 
-- [ ] **Passo 1:** teste `ConfigTest::test_padroes`. `config('gerador.modo') === 'sombra'`, `janela_inicio === '22:00'`, `origem_impressao === 'FILA'` e `Modo::atual() === Modo::SOMBRA`.
+- [ ] **Passo 1:** teste `ConfigTest::test_padroes`. `config('gerador.notificar_lojas') === false`, `config('gerador.modo') === 'sombra'`, `janela_inicio === '22:00'`, `origem_impressao === 'FILA'` e `Modo::atual() === Modo::SOMBRA`.
 - [ ] **Passo 2:** rodar o teste. Esperado: FAIL.
 - [ ] **Passo 3:** implementar. Acrescentar ao `.env.example` as chaves acima, com os valores padrão.
 - [ ] **Passo 4:** rodar o teste. Esperado: PASS.
@@ -381,13 +387,14 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - Modificar: `app/Query/PendingDownloadQuery.php` (uma consulta com `paths` + uma consulta em bloco das linhas de resultado para `Folhas::deLinhas`; não precisa de filtro de origem, porque a sombra não grava `REQUISICOES_*`), `app/Services/Notification/NotificationSender.php` (timeout configurável; `ConnectionException` sobe sem ser embrulhada)
 
 **Interfaces:**
-- Produz `EnvioNotificacao::enviar(GeradorNotificacao $n, array $registros, bool $comPendentes): void`. Efeitos:
+- Produz `EnvioNotificacao::enviar(GeradorNotificacao $n, array $registros, bool $comPendentes): void`. **Primeiro confere as duas chaves (modo `producao` e `notificar_lojas` `true`); sem elas, marca `SOMBRA` e não chama o sender.** Efeitos:
   - resposta 2xx → `ENVIADA`, `ENVIADA_EM`, `RESPOSTA`; lotes `LIBERADO`; `GERADOR_GONDOLA_VIGENTE` atualizada (upsert);
   - resposta 4xx/5xx → `ERRO` e `TENTATIVAS + 1`; relança para o retry reenviar **sem remontar**. O job, ao rodar de novo, vê a notificação `ERRO` com registros gravados e só reenvia;
   - timeout ou conexão → `ENVIO_INCERTO`, sem relançar.
   - Nunca envia uma notificação que já está `ENVIADA`.
 
 - [ ] **Passo 1:** testes com `Http::fake`:
+  - `test_sem_as_duas_chaves_nunca_envia`: as combinações (sombra, false), (sombra, true) e (producao, false) resultam em `Http::assertNothingSent()` e status `SOMBRA`;
   - `test_sucesso_marca_enviada_e_atualiza_gondola`;
   - `test_erro_500_reenvia_sem_remontar`: na 2ª execução, o número de PDFs em `public/img` não muda e o envio acontece;
   - `test_timeout_vira_envio_incerto_sem_reenvio`;

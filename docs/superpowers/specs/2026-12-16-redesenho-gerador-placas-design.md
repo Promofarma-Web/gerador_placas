@@ -269,7 +269,7 @@ Nomes provisórios. Tipos e índices finais ficam com o construtor, seguindo o p
    - O envio de uma notificação já `ENVIADA` nunca se repete.
 
 ### 8.6 Cache de imagens persistente
-- O diretório fica em `storage/app/cache-imagens` (volume persistente), com a mesma chave de hoje: o sha1 do corpo sem loja, ID e quantidade.
+- O diretório fica em `storage/app/cache-imagens` (volume persistente), com a mesma chave de hoje: o sha1 do corpo sem loja, ID e quantidade. Cada entrada é um arquivo **`<chave>.jpg` com o JPEG puro**, e não mais o texto base64 (8.9, M1).
   Assim, uma imagem fica compartilhada entre lojas e entre ciclos, e quase toda liberação não chama a API.
 - **A concorrência com a API de templates tem um limite global**, não por processo: `TEMPLATE_API_MAX_CONCORRENCIA`, que começa em 16 e é dividido entre os workers.
   O construtor mede a latência por imagem no primeiro dia de sombra (seção 11) e ajusta.
@@ -283,6 +283,67 @@ O que o timer antigo imprimiu não entra: a fila só trata lotes nascidos depois
 - **Consulta SQL de acompanhamento** entregue pronta: lotes e notificações do dia por loja, com o horário de cada etapa.
 - **Log estruturado (JSON) por etapa**: `lote_id`, `loja`, `ciclo_id`, duração, imagens do cache e da API, PDFs gerados.
 - **Uma linha de resumo por manhã:** lojas notificadas até 07:15, lojas atrasadas e tempo total.
+
+### 8.9 Melhorias no código reaproveitado
+Levantadas em 16/12 na leitura do código atual e incluídas a pedido do Lucas. **Nenhum ganho foi medido ainda.** A fase de sombra (seção 11) mede cada etapa antes e depois e serve de linha de base.
+A ordem é de impacto no caminho crítico, que é a montagem da manhã.
+
+**M1. O PDF lê a imagem direto do cache (alto impacto).**
+*Hoje:*
+- O `GenerateImage` guarda no cache e devolve o *data URL* base64 de cada imagem, cerca de 33% maior que o JPEG.
+- O `handle()` monta uma lista com uma string por cópia.
+- Os `*Paper::generate()` calculam `md5` de **cada** cópia, decodificam o base64, gravam um arquivo temporário em `public/img`, passam ao FPDF e apagam.
+- Tudo isso fica em memória ao mesmo tempo, daí o `memory_limit 512M`.
+
+*Novo:*
+- O cache guarda `<chave>.jpg` em binário.
+- O `GenerateImage` devolve, para cada etiqueta, **o caminho do arquivo no cache**.
+- Os geradores de PDF passam esse caminho direto a `FPDF::Image()`. O FPDF já embute cada arquivo uma vez só, mesmo com várias cópias.
+
+Saem a decodificação, o arquivo temporário, o `unlink`, o `md5` por cópia e quase toda a memória.
+A conversão PNG→JPEG (`toJpeg`) fica só como plano B, para versões da API sem `format=jpg`, e grava o resultado já como `.jpg`.
+*Arquivos:* `app/Services/TemplatePlacas/GenerateImage.php`, `app/Services/Paper/{PdfPaper,LabelPaper,TinyPaper}.php`, `app/Services/Generetor/BatchLabelGenerator.php`.
+*Compatibilidade:* a geração manual pelas rotas `api/*` usa o mesmo caminho e passa a usar o cache também, o que hoje está desligado nela. O contrato das rotas não muda.
+
+**M2. Chamadas à API de templates com janela deslizante (alto impacto).**
+*Hoje:* `request()` divide os pedidos em blocos de 16 (`array_chunk` + `Http::pool`) e espera a resposta mais lenta do bloco antes de disparar o próximo. Uma imagem lenta deixa 15 vagas paradas.
+*Novo:* um pool com concorrência fixa, em que uma vaga liberada já dispara o próximo pedido. Usar o `Pool` do Guzzle com `concurrency` ou o recurso equivalente do cliente HTTP do Laravel 13, o que for mais simples.
+- A concorrência vem de `TEMPLATE_API_MAX_CONCORRENCIA` (8.6).
+- Cada resposta é gravada no cache assim que chega, sem esperar o lote.
+- Timeout por pedido configurável.
+
+**M3. Log de impressão enxuto (médio impacto).**
+*Hoje:* `StorePapersGenerator` grava em `LOG_IMPRESSOES_PLACAS` o payload inteiro de cada grupo em `JSON_PRETTY_PRINT`. A tabela tem **10,6 mil linhas e 600 MB** (cerca de 56 KB por linha) e só é escrita.
+*Novo:* o rastreio passa a ser feito pela `GERADOR_LOTES`/`GERADOR_LOTE_REQUISICOES`. Na fila, o `LOG_IMPRESSOES_PLACAS` recebe só uma linha compacta por requisição (loja, template, tipo, quantidade, `REQUISICAO_GERADOR_PLACAS` e a lista de IDs em JSON compacto), ou não recebe nada se ninguém ler essa tabela.
+*A conferir pelo construtor:* se alguém lê essa tabela (busca no código, nas procedures do ERP e no PriceHub). A rota `api/*` (`CreateLog`) continua como está.
+
+**M4. Nenhuma consulta repetida na liberação (médio impacto).**
+*Hoje, três pontos voltam ao banco por dados que já foram lidos:*
+- `ClubProductsQuery::clubIds()` relê a `ETIQUETA_PLACAS_RESULTADO` para saber quais IDs são PromoClube, mas o `PROCFIT_TIPO` já vem na linha;
+- `NotificationPaperQuery::getPapersByRequest()` relê `TIPO_FOLHA`, `COR_PLANO_FUNDO`, `PROCFIT_TIPO` e `PRECO_PROMOCAO`, uma vez por requisição;
+- `PendingDownloadQuery::getByStore()` faz uma consulta ao outro banco **para cada** requisição pendente (N+1).
+
+*Novo:*
+- a leitura das linhas do lote (8.3) já traz essas colunas;
+- clube e folhas são calculados em memória;
+- os pendentes vêm numa consulta só, com `paths`, mais uma consulta em bloco para as folhas de todas as requisições pendentes.
+
+Na liberação de uma loja, o total de consultas fica fixo e não cresce com o número de requisições.
+*Compatibilidade:* as rotas `api/*` que usam essas consultas continuam usando as versões atuais, ou passam a usar as novas se o comportamento for idêntico. A escolha fica com o construtor.
+
+**M5. Transação do `RequestLogger` na conexão certa (correção, com ganho).**
+Já prevista em 8.5, passo 4. Com a transação de verdade em `sqlsrv_secondary`, os inserts de uma requisição fazem um commit só.
+
+**M6. Uma classe base para os geradores de PDF (estrutura).**
+`PdfPaper`, `LabelPaper` e `TinyPaper` repetem `generate()` e `saveTempImage()` quase iguais; muda só a grade, e o `TinyPaper` tem o `drawGrid`.
+*Novo:* uma classe base abstrata (`GridPaper`) com o laço de páginas e imagens. Cada formato declara só o tamanho da célula, colunas, linhas, margens e espaçamento e, se precisar, um gancho por página (`drawGrid`).
+- O M1 passa a ser feito num lugar só.
+- O `saveTempImage` deixa de existir.
+- *Teste de não-regressão obrigatório:* para cada formato, as posições (x, y) de todas as células de uma página e o número de páginas, antes e depois, têm de ser **idênticos**.
+
+**M7. Ajustes menores.**
+- `Payload::withClubMaxPrice()` procura com `in_array` dentro do `array_map`. Trocar por um mapa (`array_flip` + `isset`).
+- **Fora deste projeto, opcional:** a API de templates devolver o JPEG em binário (`Content-Type: image/jpeg`) em vez de base64 dentro de JSON. Corta cerca de 33% do tráfego e a decodificação do JSON. Depende de quem cuida da API `templates-promocionais` e entra aqui só como recomendação.
 
 ## 9. Compatibilidade
 
@@ -300,7 +361,11 @@ O que o timer antigo imprimiu não entra: a fila só trata lotes nascidos depois
   - regra de liberação: lote às 23:00 fica retido; às 07:05, depois do ciclo das 07:00, libera; lote às 10:00 libera no ciclo seguinte; loja com H = 02:00;
   - idempotência: a mesma liberação despachada duas vezes gera uma notificação; falha no envio reenvia sem gerar PDF de novo;
   - a preparação não grava `REQUISICOES_*`;
-  - os nomes de arquivo casam com a regex do PriceHub.
+  - os nomes de arquivo casam com a regex do PriceHub;
+  - M1: o PDF gerado a partir dos caminhos do cache tem as mesmas páginas e as mesmas imagens que o gerado pelo caminho antigo, e nenhum arquivo temporário é criado em `public/img`;
+  - M2: com uma API falsa em que uma resposta demora, as outras continuam sendo pedidas (a vaga não fica presa ao bloco);
+  - M4: na liberação de uma loja, o número de consultas não cresce com o número de requisições (contar com `DB::listen`);
+  - M6: as posições das células e o número de páginas são idênticos aos atuais para os três formatos.
 - **Integração** com o SQL Server de homologação, se houver (**a confirmar**): o script de publicação com dados reais de um dia.
 - **Carga:** simular 110 lojas × 500 linhas com a API de templates de homologação e medir o tempo até a última notificação.
 - **`/qualidade`** antes de produção (cobertura, complexidade, dependências e carga), como em toda entrega.
@@ -338,6 +403,8 @@ O que o timer antigo imprimiu não entra: a fila só trata lotes nascidos depois
 - Se o "último preço liberado" fica em consulta ou em tabela (8.7).
 - Ajuste da concorrência da API depois da medição.
 - Os índices finais das tabelas novas.
+- Como implementar a janela deslizante do M2 (Guzzle `Pool` ou recurso do Laravel 13).
+- Se o `LOG_IMPRESSOES_PLACAS` recebe a linha compacta ou nada (M3), depois de conferir quem lê a tabela.
 
 ## 13. Decisões em aberto
 

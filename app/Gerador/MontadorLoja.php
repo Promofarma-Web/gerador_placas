@@ -191,8 +191,9 @@ class MontadorLoja
     }
 
     /**
-     * Falha antes do envio: devolve os lotes à fila (NOTIFICACAO_ID nulo) e marca a notificação ERRO.
-     * Só mexe em notificação ainda MONTANDO.
+     * Falha antes do envio: devolve os lotes à fila (NOTIFICACAO_ID nulo) e marca a notificação DESFEITA,
+     * status que o EnvioNotificacao nunca envia (não depende do EXISTS da reivindicação nem do isolamento).
+     * Só mexe em notificação ainda MONTANDO. ERRO fica só para recusa do serviço (4xx/5xx), que é reenviável.
      */
     public function desfazer(GeradorNotificacao $n, Throwable|string $motivo): void
     {
@@ -203,7 +204,7 @@ class MontadorLoja
                 ->whereKey($n->NOTIFICACAO_ID)
                 ->where('STATUS', NotificacaoStatus::MONTANDO->value)
                 ->increment('TENTATIVAS', 1, [
-                    'STATUS' => NotificacaoStatus::ERRO->value,
+                    'STATUS' => NotificacaoStatus::DESFEITA->value,
                     'ERRO_MSG' => mb_substr($mensagem, 0, 4000),
                 ]);
 

@@ -86,6 +86,8 @@ class PrepararLote implements ShouldQueue
             $lote->update([
                 'STATUS' => LoteStatus::PREPARADO,
                 'PREPARADO_EM' => now(),
+                // Orçamento próprio para a liberação: as tentativas da preparação não contam lá
+                'TENTATIVAS' => 0,
                 'LIBERAR_A_PARTIR' => $query->liberarAPartir($linhas, CarbonImmutable::parse($lote->PUBLICADO_EM ?? now()))->toDateString(),
                 'ERRO_MSG' => null,
             ]);

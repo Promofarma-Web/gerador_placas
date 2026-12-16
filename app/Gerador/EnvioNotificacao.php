@@ -30,7 +30,7 @@ use Throwable;
  */
 final class EnvioNotificacao
 {
-    /** Só estes status podem ir para o serviço; ENVIADA, ENVIO_INCERTO, VAZIA e SOMBRA nunca são enviados de novo aqui */
+    /** Só estes status podem ir para o serviço; ENVIADA, ENVIO_INCERTO, VAZIA, SOMBRA e DESFEITA nunca são enviados aqui */
     private const ENVIAVEIS = [NotificacaoStatus::MONTANDO, NotificacaoStatus::ERRO];
 
     /** Linhas por comando no upsert da gôndola: 6 colunas × 300 = 1.800 parâmetros (limite do SQL Server é 2.100) */
@@ -200,7 +200,8 @@ final class EnvioNotificacao
         // Uma linha por produto + template (o MERGE do SQL Server não aceita chave repetida na origem)
         $linhas = collect($registros)
             ->flatMap(fn (array $registro): array => $registro['gondola'] ?? [])
-            ->keyBy(fn (array $g): string => $g['PRODUTO'] . '|' . $g['ID_TEMPLATE'])
+            // Mesma chave de Consolidador::chave: inteiros, para '1001 ' e 1001 não virarem duas linhas
+            ->keyBy(fn (array $g): string => (int) $g['PRODUTO'] . '|' . (int) $g['ID_TEMPLATE'])
             ->map(fn (array $g): array => [
                 'LOJA' => (int) $n->LOJA,
                 'PRODUTO' => (int) $g['PRODUTO'],

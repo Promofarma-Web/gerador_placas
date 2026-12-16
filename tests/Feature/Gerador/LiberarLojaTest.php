@@ -478,7 +478,7 @@ class LiberarLojaTest extends TestCase
         $this->assertSame(LoteStatus::PREPARADO, $lote->STATUS);
         $this->assertNull($lote->NOTIFICACAO_ID);
         $n = GeradorNotificacao::query()->sole();
-        $this->assertSame(NotificacaoStatus::ERRO, $n->STATUS);
+        $this->assertSame(NotificacaoStatus::DESFEITA, $n->STATUS);
         $this->assertNotEmpty($n->ERRO_MSG);
         $this->assertSame([], $this->envios());
         $this->assertSame(0, RequestGeneratorImage::query()->count());
@@ -573,7 +573,7 @@ class LiberarLojaTest extends TestCase
         $this->rodar();
 
         $antiga->refresh();
-        $this->assertSame(NotificacaoStatus::ERRO, $antiga->STATUS);
+        $this->assertSame(NotificacaoStatus::DESFEITA, $antiga->STATUS);
         $nova = GeradorNotificacao::query()->orderByDesc('NOTIFICACAO_ID')->first();
         $this->assertNotSame($antiga->NOTIFICACAO_ID, $nova->NOTIFICACAO_ID);
         $this->assertSame(NotificacaoStatus::ENVIADA, $nova->STATUS);
@@ -743,7 +743,7 @@ class LiberarLojaTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-12-16 07:28:00'));
         $this->rodar();
 
-        $this->assertSame(NotificacaoStatus::ERRO, $n1->fresh()->STATUS);
+        $this->assertSame(NotificacaoStatus::DESFEITA, $n1->fresh()->STATUS);
         $n2 = GeradorNotificacao::query()->whereKeyNot($n1->NOTIFICACAO_ID)->sole();
         $this->assertSame(NotificacaoStatus::ENVIADA, $n2->STATUS);
         $this->assertCount(1, $this->envios());
@@ -759,7 +759,7 @@ class LiberarLojaTest extends TestCase
         app(EnvioNotificacao::class)->enviar($n1Antigo, [['requisicao' => 1, 'paths' => ['print-x.pdf'], 'folhas' => [], 'gondola' => []]], true);
 
         $this->assertCount(1, $this->envios());
-        $this->assertSame(NotificacaoStatus::ERRO, $n1->fresh()->STATUS);
+        $this->assertSame(NotificacaoStatus::DESFEITA, $n1->fresh()->STATUS);
         $this->assertSame((int) $n2->NOTIFICACAO_ID, (int) $lote->fresh()->NOTIFICACAO_ID);
     }
 
@@ -791,7 +791,7 @@ class LiberarLojaTest extends TestCase
 
         $this->assertSame(0, RequestGeneratorImage::query()->count());
         $this->assertSame(0, $this->api()->table('GERADOR_LOTE_REQUISICOES')->count());
-        $this->assertSame(NotificacaoStatus::ERRO, $n->fresh()->STATUS);
+        $this->assertSame(NotificacaoStatus::DESFEITA, $n->fresh()->STATUS);
         $this->assertSame([], $this->envios());
     }
 
@@ -846,6 +846,48 @@ class LiberarLojaTest extends TestCase
         $this->assertSame('8', $middleware[0]->key);
         $this->assertGreaterThanOrEqual(720, $middleware[0]->expiresAfter);
         $this->assertNull($middleware[0]->releaseAfter, 'A cópia repetida é descartada, não volta para a fila');
+    }
+
+    public function test_lote_preparado_na_terceira_tentativa_tem_orcamento_cheio_na_liberacao(): void
+    {
+        // PrepararLote: duas falhas na API de templates e sucesso na terceira
+        $templates = Http::sequence()->push('erro', 500)->push('erro', 500)->push($this->imagem());
+        $falhaNaMontagem = false;
+        Http::fake(function (Request $r) use ($templates, &$falhaNaMontagem) {
+            if (str_starts_with($r->url(), self::URL_TEMPLATES)) {
+                return $falhaNaMontagem ? Http::response('fora do ar', 500) : $templates($r);
+            }
+
+            return Http::response(['id' => 1], 201);
+        });
+        $this->cicloDasSete();
+        $lote = $this->lote('2026-12-15 23:00:00', lote: ['STATUS' => LoteStatus::PREPARANDO]);
+        foreach ([1, 2, 3] as $tentativa) {
+            try {
+                app()->call([new \App\Jobs\PrepararLote($lote->LOTE_ID), 'handle']);
+            } catch (\RuntimeException) {
+            }
+        }
+        $lote->refresh();
+        $this->assertSame(LoteStatus::PREPARADO, $lote->STATUS);
+        $this->assertSame(0, (int) $lote->TENTATIVAS, 'A preparação bem-sucedida zera o contador');
+
+        // Montagem: cache apontado para uma pasta nova (vazia), então a montagem chama a API, que falha
+        config(['gerador.cache_dir' => config('gerador.cache_dir').'-vazio']);
+        $falhaNaMontagem = true;
+        foreach ([1, 2] as $tentativa) {
+            try {
+                $this->rodar();
+            } catch (\RuntimeException) {
+            }
+            $this->assertSame(LoteStatus::PREPARADO, $lote->fresh()->STATUS, "Ainda com orçamento na tentativa {$tentativa}");
+        }
+        try {
+            $this->rodar();
+        } catch (\RuntimeException) {
+        }
+        $this->assertSame(LoteStatus::ERRO, $lote->fresh()->STATUS);
+        $this->assertSame(3, (int) $lote->fresh()->TENTATIVAS);
     }
 
     public function test_envio_so_pelo_envio_notificacao(): void

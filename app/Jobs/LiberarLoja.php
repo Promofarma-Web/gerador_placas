@@ -30,7 +30,8 @@ use Throwable;
  *
  * No início, retoma o que uma execução anterior deixou pela metade, sem nunca remontar o que já tem
  * requisições gravadas: MONTANDO/ERRO com requisições → só reenvia (ERRO até gerador.tentativas_max);
- * MONTANDO sem requisições (worker morto na montagem) → desfaz a reserva. ENVIO_INCERTO nunca é tocada.
+ * MONTANDO sem requisições (worker morto na montagem) → desfaz a reserva (DESFEITA). ENVIO_INCERTO e DESFEITA nunca
+ * são tocadas; ERRO é só a recusa do serviço (4xx/5xx), reenviável.
  */
 class LiberarLoja implements ShouldQueue, ShouldBeUnique
 {
@@ -99,7 +100,7 @@ class LiberarLoja implements ShouldQueue, ShouldBeUnique
         try {
             $montagem = $montador->montar($n);
         } catch (Throwable $e) {
-            // Falha antes do envio: os lotes voltam para a fila e a notificação fica ERRO; a fila tenta de novo
+            // Falha antes do envio: os lotes voltam para a fila e a notificação fica DESFEITA; a fila tenta de novo
             $montador->desfazer($n, $e);
 
             throw $e;
@@ -130,7 +131,7 @@ class LiberarLoja implements ShouldQueue, ShouldBeUnique
 
         $abertas = GeradorNotificacao::query()
             ->where('LOJA', $this->loja)
-            // Toda MONTANDO; ERRO só com lote ainda reservado (as desfeitas não voltam a contar)
+            // Toda MONTANDO; ERRO (recusa do serviço) só com lote ainda reservado; DESFEITA nunca volta
             ->where(fn ($q) => $q->where('STATUS', NotificacaoStatus::MONTANDO->value)
                 ->orWhere(fn ($q) => $q->where('STATUS', NotificacaoStatus::ERRO->value)
                     ->whereExists(fn ($q) => $q->select(DB::raw(1))

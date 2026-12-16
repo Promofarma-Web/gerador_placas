@@ -452,4 +452,49 @@ class EnvioNotificacaoTest extends TestCase
         $this->assertNotNull($lote->LIBERADO_EM);
         $this->assertSame(0, GeradorGondolaVigente::query()->count());
     }
+
+    public function test_desfeita_nunca_e_enviada_mesmo_com_lotes_reservados(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+        $registros = (new RegistrosNotificacao)->daNotificacao($n);
+        // Estado artificial: DESFEITA, mas o lote ainda PREPARADO com o NOTIFICACAO_ID dela
+        $n->update(['STATUS' => NotificacaoStatus::DESFEITA]);
+
+        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+        // Nem uma cópia antiga em memória que ainda diga MONTANDO
+        $n->STATUS = NotificacaoStatus::MONTANDO;
+        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+        // Nem com as chaves desligadas ela vira SOMBRA
+        config(['gerador.modo' => 'sombra']);
+        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+
+        Http::assertNothingSent();
+        $this->assertSame(NotificacaoStatus::DESFEITA, $n->fresh()->STATUS);
+        $this->assertSame(LoteStatus::PREPARADO, GeradorLote::query()->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)->sole()->STATUS);
+    }
+
+    public function test_gondola_vigente_usa_a_chave_inteira(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+        // O mesmo produto + template chegando como número e como texto com espaço (CHAR) é uma linha só no upsert
+        $registros = [
+            ['requisicao' => 1, 'paths' => ['print-a.pdf'], 'folhas' => [], 'gondola' => [['PRODUTO' => 1001, 'ID_TEMPLATE' => 95, 'PRECO_VENDA' => '9,90']]],
+            ['requisicao' => 2, 'paths' => ['print-b.pdf'], 'folhas' => [], 'gondola' => [['PRODUTO' => '1001 ', 'ID_TEMPLATE' => ' 95', 'PRECO_VENDA' => '9,90']]],
+        ];
+        $linhasNoUpsert = null;
+        DB::listen(function ($q) use (&$linhasNoUpsert) {
+            if (str_contains($q->sql, 'GERADOR_GONDOLA_VIGENTE') && str_starts_with(strtolower($q->sql), 'insert')) {
+                $linhasNoUpsert = count($q->bindings) / 6;
+            }
+        });
+
+        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+
+        $this->assertSame(1, $linhasNoUpsert);
+        $this->assertSame(1, GeradorGondolaVigente::query()->count());
+    }
 }

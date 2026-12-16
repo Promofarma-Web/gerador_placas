@@ -189,7 +189,7 @@ Nomes provisórios. Tipos e índices finais ficam com o construtor, seguindo o p
 - `LOJA`
 - `MODO`: `PRODUCAO` | `SOMBRA`
 - `TIPO`: `MANHA` | `AVULSA`
-- `STATUS`: `MONTANDO` → `ENVIADA` | `ERRO` | `ENVIO_INCERTO` | `VAZIA` | `SOMBRA`
+- `STATUS`: `MONTANDO` → `ENVIADA` | `ERRO` | `ENVIO_INCERTO` | `VAZIA` | `SOMBRA` | `DESFEITA` (montagem desfeita antes do envio; nunca enviada)
 - `CRIADA_EM`
 - `ENVIADA_EM`
 - `TENTATIVAS`
@@ -262,7 +262,7 @@ Nomes provisórios. Tipos e índices finais ficam com o construtor, seguindo o p
    Só depois do envio: lotes `LIBERADO`, notificação `ENVIADA` com o id de resposta.
    - Nada a enviar (tudo substituído): notificação `VAZIA`, sem envio.
 6. **Falhas e idempotência:**
-   - Falha antes do envio: desfaz a reserva (`NOTIFICACAO_ID` nulo, notificação `ERRO`) e tenta de novo. PDFs órfãos de uma tentativa que falhou ficam no disco, e a nova tentativa gera novos nomes.
+   - Falha antes do envio: desfaz a reserva (`NOTIFICACAO_ID` nulo, notificação `DESFEITA`, que nunca é enviada) e tenta de novo. PDFs órfãos de uma tentativa que falhou ficam no disco, e a nova tentativa gera novos nomes.
    - Falha **no** envio com resposta de erro do serviço (4xx/5xx): os PDFs e as requisições ficam; a próxima tentativa **só reenvia** a mesma notificação. Uma notificação nunca é remontada depois de ter registros gravados.
    - Falha **ambígua** (timeout, conexão caída depois do envio): `ENVIO_INCERTO`, **sem reenvio automático**, e o vigia alerta a TI, que confere na intranet e reenvia com `php artisan gerador:reenviar {notificacao}`. Prefiro um aviso atrasado a um aviso duplicado.
      Se o serviço de notificação aceitar chave de idempotência (a conferir no código dele), envia `NOTIFICACAO_ID` como chave e o reenvio passa a ser automático.

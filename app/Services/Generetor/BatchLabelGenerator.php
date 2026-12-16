@@ -27,8 +27,8 @@ final class BatchLabelGenerator
         /** Print resolve via factory qual é tipo de papel será gerado */
         $print = PaperFactory::make($payload->type);
 
-        /** Chamada via api para template de placa devolve o base64 das imagens */
-        $results = $this->image->handle($payload);
+        /** Chamada via api para template de placa devolve o caminho dos JPEG no cache */
+        $results = $this->image->caminhos($payload);
 
         /** Faz nivelamento do array de produtos e quebra em 25 (50 items são 2 arrays com 25 produtos cada) */
         $chunks = $results->chunk($perPaper ?? self::PER_PAPER);
@@ -42,42 +42,15 @@ final class BatchLabelGenerator
             $logger->REQUISICAO_GERADOR_PLACAS,
         );
 
-        /** Transitório (Tarefa 5 troca por caminhos direto do cache): o papel recebe caminhos de JPEG */
-        $tmpFiles = [];
-
-        try {
-            $paths = $chunks
-                ->map(fn(Collection $items, int $key): string => $print->generate(
-                    $items->map(fn(string $image): string => $tmpFiles[md5($image)] ??= $this->toFile($image))->values()->all(),
-                    $chunks->count() > 1 ? sprintf('%s-%d', $filename, $key + 1) : $filename,
-                ))
-                ->toArray();
-        } finally {
-            foreach ($tmpFiles as $file) {
-                if (file_exists($file)) {
-                    unlink($file);
-                }
-            }
-        }
-
+        $paths = $chunks
+            ->map(fn(Collection $items, int $key): string => $print->generate(
+                $items->values()->all(),
+                $chunks->count() > 1 ? sprintf('%s-%d', $filename, $key + 1) : $filename,
+            ))
+            ->toArray();
 
         PaperGenerated::dispatchIf($isSend, $logger, $paths, $notify);
 
         return $paths;
-    }
-
-    /** Grava o data URL (sempre JPEG, ver GenerateImage::toJpeg) em um arquivo temporário único */
-    private function toFile(string $dataUrl): string
-    {
-        $bytes = base64_decode(substr($dataUrl, strpos($dataUrl, ',') + 1), true);
-
-        if ($bytes === false || ! str_starts_with($bytes, "\xFF\xD8\xFF")) {
-            throw new \RuntimeException('Imagem inválida devolvida pela API de templates');
-        }
-
-        $file = tempnam(sys_get_temp_dir(), 'placa');
-        file_put_contents($file, $bytes);
-
-        return $file;
     }
 }

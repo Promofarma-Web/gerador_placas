@@ -48,16 +48,18 @@ final readonly class Payload
             return $this;
         }
 
+        /** Busca por chave: evita o in_array linear por produto */
+        $clube = array_flip($clubIds);
+
         return new self(
             templateId: $this->templateId,
             store: $this->store,
             type: $this->type,
             impressionDate: $this->impressionDate,
-            payloads: array_map(fn(PayloadProduct $product): PayloadProduct => in_array(
-                $product->nameplate_label_printing,
-                $clubIds,
-                true,
-            ) ? $product->withClubMaxPrice() : $product, $this->payloads),
+            payloads: array_map(fn(PayloadProduct $product): PayloadProduct => $product->nameplate_label_printing !== null
+                && isset($clube[$product->nameplate_label_printing])
+                ? $product->withClubMaxPrice()
+                : $product, $this->payloads),
         );
     }
 

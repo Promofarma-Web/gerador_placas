@@ -70,17 +70,21 @@ class ComandosTest extends TestCase
         return DB::connection('sqlsrv_secondary');
     }
 
-    /** Log::spy com o canal stack devolvendo o próprio spy; os alertas ficam em $this->alertas */
+    /**
+     * Log::spy; Log::channel('stack') devolve um spy separado, e só o que passa por ele entra em
+     * $this->alertas / $this->infos. Alerta escrito direto no Log (outro canal) não conta.
+     */
     private function espiarLog(): void
     {
         Log::spy();
-        Log::shouldReceive('channel')->andReturnSelf();
-        Log::shouldReceive('alert')->andReturnUsing(function (string $mensagem, array $contexto = []): void {
+        $stack = \Mockery::spy();
+        $stack->shouldReceive('alert')->andReturnUsing(function (string $mensagem, array $contexto = []): void {
             $this->alertas[] = [$mensagem, $contexto];
         });
-        Log::shouldReceive('info')->andReturnUsing(function (string $mensagem, array $contexto = []): void {
+        $stack->shouldReceive('info')->andReturnUsing(function (string $mensagem, array $contexto = []): void {
             $this->infos[] = [$mensagem, $contexto];
         });
+        Log::shouldReceive('channel')->with('stack')->andReturn($stack);
     }
 
     /** @return list<array> contextos dos alertas com esta mensagem */
@@ -212,6 +216,48 @@ class ComandosTest extends TestCase
         $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n15->fresh()->STATUS);
     }
 
+    public function test_despachar_custo_nao_cresce_por_loja_alem_da_consulta_de_lotes(): void
+    {
+        Queue::fake();
+        Fabrica::ciclo('2026-12-16 07:00:00', '2026-12-16 07:10:00');
+        $consultas = function (array $lojas): int {
+            foreach ($lojas as $loja) {
+                Fabrica::loja($loja);
+                // Promoção futura: PREPARADO sem reserva, mas não liberável (nada é despachado nem muda)
+                Fabrica::lote(['LOJA' => $loja, 'STATUS' => LoteStatus::PREPARADO, 'MODO' => Modo::SOMBRA, 'PUBLICADO_EM' => '2026-12-15 23:00:00', 'LIBERAR_A_PARTIR' => '2026-12-20']);
+            }
+            $conexao = DB::connection('sqlsrv_secondary');
+            $conexao->flushQueryLog();
+            $conexao->enableQueryLog();
+            $this->artisan('gerador:despachar')->assertExitCode(0);
+            $conexao->disableQueryLog();
+
+            return count($conexao->getQueryLog());
+        };
+
+        $duas = $consultas([30, 31]);
+        $quatro = $consultas([32, 33]); // agora 4 lojas, todas com o mesmo H
+
+        $this->assertSame($duas + 2, $quatro, 'Cada loja a mais custa só a consulta dos lotes dela');
+        Queue::assertNotPushed(LiberarLoja::class);
+    }
+
+    public function test_despachar_hora_invalida_loga_uma_vez_por_loja_por_hora(): void
+    {
+        Queue::fake();
+        Log::spy();
+        Fabrica::loja(8, '23:00');
+        Fabrica::lote(['STATUS' => LoteStatus::PREPARADO, 'MODO' => Modo::SOMBRA, 'PUBLICADO_EM' => '2026-12-16 06:00:00', 'LIBERAR_A_PARTIR' => '2026-12-20']);
+
+        $this->artisan('gerador:despachar')->assertExitCode(0);
+        $this->artisan('gerador:despachar')->assertExitCode(0);
+        Log::shouldHaveReceived('error')->withArgs(fn ($msg, $ctx = []) => $msg === 'gerador.loja.hora_invalida' && $ctx['loja'] === 8)->once();
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 08:15:00'));
+        $this->artisan('gerador:despachar')->assertExitCode(0);
+        Log::shouldHaveReceived('error')->withArgs(fn ($msg, $ctx = []) => $msg === 'gerador.loja.hora_invalida' && $ctx['loja'] === 8)->twice();
+    }
+
     public function test_despachar_loja_inativa_vai_para_sem_itens(): void
     {
         Queue::fake();
@@ -221,15 +267,17 @@ class ComandosTest extends TestCase
         $n = $this->notificacao(20, NotificacaoStatus::ENVIO_INCERTO);
         $reservado = Fabrica::lote(['LOJA' => 20, 'STATUS' => LoteStatus::PREPARADO, 'NOTIFICACAO_ID' => $n->NOTIFICACAO_ID]);
         $erro = Fabrica::lote(['LOJA' => 20, 'STATUS' => LoteStatus::ERRO, 'TENTATIVAS' => 1]);
+        $erroEsgotado = Fabrica::lote(['LOJA' => 20, 'STATUS' => LoteStatus::ERRO, 'TENTATIVAS' => 3]);
+        $erroReservado = Fabrica::lote(['LOJA' => 20, 'STATUS' => LoteStatus::ERRO, 'NOTIFICACAO_ID' => $n->NOTIFICACAO_ID]);
 
         $this->artisan('gerador:despachar')->assertExitCode(0);
 
-        foreach ([$pendente, $preparado] as $lote) {
+        foreach ([$pendente, $preparado, $erro, $erroEsgotado] as $lote) {
             $this->assertSame(LoteStatus::SEM_ITENS, $lote->fresh()->STATUS);
             $this->assertSame('loja inativa', $lote->fresh()->ERRO_MSG);
         }
         $this->assertSame(LoteStatus::PREPARADO, $reservado->fresh()->STATUS);
-        $this->assertSame(LoteStatus::ERRO, $erro->fresh()->STATUS);
+        $this->assertSame(LoteStatus::ERRO, $erroReservado->fresh()->STATUS);
         Queue::assertNothingPushed();
     }
 
@@ -294,6 +342,57 @@ class ComandosTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_vigia_alerta_notificacao_erro_esgotada_ou_sem_lote(): void
+    {
+        Fabrica::loja(8);
+        // Tentativas esgotadas, ainda com lote reservado
+        $esgotada = $this->notificacao(8, NotificacaoStatus::ERRO, ['TENTATIVAS' => 3, 'CRIADA_EM' => '2026-12-16 07:00:00']);
+        Fabrica::lote(['STATUS' => LoteStatus::PREPARADO, 'NOTIFICACAO_ID' => $esgotada->NOTIFICACAO_ID, 'PUBLICADO_EM' => '2026-12-16 06:00:00']);
+        // "Montagem interrompida ... conferir": ERRO sem lote PREPARADO reservado
+        $semLote = $this->notificacao(8, NotificacaoStatus::ERRO, ['TENTATIVAS' => 0, 'CRIADA_EM' => '2026-12-16 06:45:00']);
+        Fabrica::lote(['STATUS' => LoteStatus::LIBERADO, 'NOTIFICACAO_ID' => $semLote->NOTIFICACAO_ID, 'PUBLICADO_EM' => '2026-12-16 06:00:00']);
+        // ERRO com tentativas sobrando e lote reservado: o despachante ainda reenvia, sem alerta
+        $reenviavel = $this->notificacao(8, NotificacaoStatus::ERRO, ['TENTATIVAS' => 1]);
+        Fabrica::lote(['STATUS' => LoteStatus::PREPARADO, 'NOTIFICACAO_ID' => $reenviavel->NOTIFICACAO_ID, 'PUBLICADO_EM' => '2026-12-16 06:00:00']);
+
+        $this->espiarLog();
+        $this->artisan('gerador:vigia')->assertExitCode(0);
+
+        $alertas = $this->alertas('gerador.vigia.notificacao_erro_esgotada');
+        $this->assertSame([(int) $esgotada->NOTIFICACAO_ID, (int) $semLote->NOTIFICACAO_ID], array_column($alertas, 'notificacao_id'));
+        $this->assertSame([8, 8], array_column($alertas, 'loja'));
+        $this->assertSame([15, 30], array_column($alertas, 'minutos'));
+    }
+
+    public function test_vigia_ciclo_atrasado_so_na_janela_configurada(): void
+    {
+        Fabrica::ciclo('2026-12-16 06:00:00', '2026-12-16 06:05:00');
+
+        // Padrão: o dia todo
+        $this->espiarLog();
+        $this->artisan('gerador:vigia')->assertExitCode(0);
+        $this->assertCount(1, $this->alertas('gerador.vigia.ciclo_atrasado'));
+
+        // Sem D1: job só das 07:30 às 23:59 → 07:15 fica fora
+        config(['gerador.vigia_ciclo_inicio' => '07:30', 'gerador.vigia_ciclo_fim' => '23:59']);
+        $this->alertas = [];
+        $this->artisan('gerador:vigia')->assertExitCode(0);
+        $this->assertSame([], $this->alertas('gerador.vigia.ciclo_atrasado'));
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 08:00:00'));
+        $this->artisan('gerador:vigia')->assertExitCode(0);
+        $this->assertCount(1, $this->alertas('gerador.vigia.ciclo_atrasado'));
+
+        // Janela que atravessa a meia-noite (22:00 → 06:00)
+        config(['gerador.vigia_ciclo_inicio' => '22:00', 'gerador.vigia_ciclo_fim' => '06:00']);
+        $this->alertas = [];
+        $this->artisan('gerador:vigia')->assertExitCode(0);
+        $this->assertSame([], $this->alertas('gerador.vigia.ciclo_atrasado'));
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 23:00:00'));
+        $this->artisan('gerador:vigia')->assertExitCode(0);
+        $this->assertCount(1, $this->alertas('gerador.vigia.ciclo_atrasado'));
+    }
+
     public function test_vigia_alerta_lote_de_loja_sem_cadastro(): void
     {
         Fabrica::loja(8);
@@ -320,6 +419,10 @@ class ComandosTest extends TestCase
         $n8 = $this->notificacao(8, NotificacaoStatus::ENVIADA, ['CRIADA_EM' => '2026-12-16 07:11:00', 'ENVIADA_EM' => '2026-12-16 07:12:00']);
         Fabrica::lote(['LOJA' => 8, 'STATUS' => LoteStatus::LIBERADO, 'NOTIFICACAO_ID' => $n8->NOTIFICACAO_ID, 'PUBLICADO_EM' => '2026-12-15 23:00:00']);
         Fabrica::lote(['LOJA' => 9, 'STATUS' => LoteStatus::PREPARADO, 'PUBLICADO_EM' => '2026-12-15 23:00:00', 'LIBERAR_A_PARTIR' => '2026-12-15']);
+        // Loja 11: tudo substituído / sem itens, nenhuma MANHA → nada a notificar, não é atrasada
+        Fabrica::loja(11);
+        Fabrica::lote(['LOJA' => 11, 'STATUS' => LoteStatus::SEM_ITENS, 'PUBLICADO_EM' => '2026-12-15 23:00:00']);
+        Fabrica::lote(['LOJA' => 11, 'STATUS' => LoteStatus::SUBSTITUIDO, 'PUBLICADO_EM' => '2026-12-16 01:00:00']);
 
         $this->espiarLog();
         // 07:15: loja 9 ainda não está atrasada (H + 20 min) → sem resumo
@@ -336,6 +439,7 @@ class ComandosTest extends TestCase
         $this->assertCount(1, $resumos);
         $this->assertSame(1, $resumos[0]['notificadas_ate_h15']);
         $this->assertSame([9], $resumos[0]['atrasadas']);
+        $this->assertSame(2, $resumos[0]['lojas'], 'A loja 11 (nada a notificar) fica fora da conta');
         $this->assertSame(12, $resumos[0]['tempo_total_min']);
     }
 
@@ -426,6 +530,22 @@ class ComandosTest extends TestCase
             ->assertExitCode(1);
         $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $incerta->fresh()->STATUS);
 
+        Http::assertNothingSent();
+    }
+
+    public function test_reenviar_dentro_de_transacao_nao_mexe_no_status(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        config(['gerador.modo' => 'producao', 'gerador.notificar_lojas' => true]);
+        $n = $this->notificacaoMontada(NotificacaoStatus::ENVIO_INCERTO);
+
+        $this->api()->beginTransaction();
+        try {
+            $this->artisan('gerador:reenviar', ['notificacao' => $n->NOTIFICACAO_ID, '--confirmar' => true])->assertExitCode(1);
+            $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->fresh()->STATUS);
+        } finally {
+            $this->api()->rollBack();
+        }
         Http::assertNothingSent();
     }
 

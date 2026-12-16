@@ -63,6 +63,13 @@ class Reenviar extends Command
             $this->warn('Trava dupla desligada (modo sombra ou notificar_lojas falso): a notificação vai para SOMBRA, nada é enviado à loja.');
         }
 
+        // Antes de mexer no status: dentro de uma transação, um rollback depois do POST abriria o envio duplicado
+        if (DB::connection('sqlsrv_secondary')->transactionLevel() > 0) {
+            $this->error('Reenvio não pode rodar dentro de uma transação.');
+
+            return self::FAILURE;
+        }
+
         $liberada = GeradorNotificacao::query()
             ->whereKey($n->NOTIFICACAO_ID)
             ->where('STATUS', NotificacaoStatus::ENVIO_INCERTO->value)
@@ -78,12 +85,6 @@ class Reenviar extends Command
         }
         $n->refresh();
         Log::warning('gerador.reenviar', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => (int) $n->LOJA]);
-
-        if (DB::connection('sqlsrv_secondary')->transactionLevel() > 0) {
-            $this->error('Reenvio não pode rodar dentro de uma transação.');
-
-            return self::FAILURE;
-        }
 
         try {
             $envio->enviar($n, $dados, $n->TIPO === NotificacaoTipo::MANHA);

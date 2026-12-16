@@ -23,6 +23,11 @@ return [
     'api_concorrencia' => (int) env('TEMPLATE_API_MAX_CONCORRENCIA', 16),
     'api_timeout' => 60,
 
+    // Horário em que o vigia confere o ciclo do job do ERP (HH:MM, fim exclusivo; início > fim atravessa
+    // a meia-noite). Padrão: o dia todo (spec, com D1). Sem D1, o job só roda das 07:00 às 23:59.
+    'vigia_ciclo_inicio' => env('GERADOR_VIGIA_CICLO_INICIO', '00:00'),
+    'vigia_ciclo_fim' => env('GERADOR_VIGIA_CICLO_FIM', '24:00'),
+
     // Limites do vigia, em minutos.
     'vigia' => [
         'atraso_min' => 20,

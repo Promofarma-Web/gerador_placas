@@ -30,7 +30,7 @@ use Illuminate\Support\Facades\Log;
  * Situações: loja ativa com lote da noite sem liberação depois de H + atraso_min; lote PREPARANDO há mais de
  * preparando_min; lote ERRO esgotado; ciclo do job atrasado; notificação ENVIO_INCERTO (conferência humana);
  * MONTANDO de execução morta; notificação SOMBRA em modo PRODUCAO com lote parado (notificar_lojas desligado);
- * lote em aberto de loja sem cadastro em GERADOR_LOJAS.
+ * notificação ERRO esgotada ou sem lote reservado (ninguém reenvia); lote em aberto de loja sem cadastro em GERADOR_LOJAS.
  * DESFEITA é estado normal e nunca gera alerta. Uma vez por dia, o resumo da manhã (spec 8.8), em nível info.
  */
 class Vigia extends Command
@@ -58,7 +58,7 @@ class Vigia extends Command
         $lojas = GeradorLoja::query()
             ->where('ATIVA', 'S')
             ->get(['LOJA', 'HORA_LIBERACAO'])
-            ->mapWithKeys(fn (GeradorLoja $l): array => [(int) $l->LOJA => $liberaveis->horaDaLoja((int) $l->LOJA, $agora, $l->HORA_LIBERACAO)]);
+            ->mapWithKeys(fn (GeradorLoja $l): array => [(int) $l->LOJA => $liberaveis->horaValida((int) $l->LOJA, $l->HORA_LIBERACAO, $agora)]);
 
         $daNoite = $this->lotesDaNoite($lojas, $agora);
 
@@ -67,6 +67,7 @@ class Vigia extends Command
         $this->erroEsgotado($agora, $desde);
         $this->cicloAtrasado($agora);
         $this->notificacoes($agora, $desde);
+        $this->notificacaoErroEsgotada($agora, $desde);
         $this->lojaSemCadastro($agora, $desde);
         $this->resumoDaManha($daNoite, $lojas, $agora);
 
@@ -178,9 +179,13 @@ class Vigia extends Command
             ]));
     }
 
-    /** Último FIM de ciclo do job do ERP há mais de ciclo_atrasado_min */
+    /** Último FIM de ciclo do job do ERP há mais de ciclo_atrasado_min, só dentro do horário configurado do job */
     private function cicloAtrasado(CarbonImmutable $agora): void
     {
+        if (! self::dentroDoHorario($agora->format('H:i'), (string) config('gerador.vigia_ciclo_inicio', '00:00'), (string) config('gerador.vigia_ciclo_fim', '24:00'))) {
+            return;
+        }
+
         $fim = GeradorCiclo::query()->whereNotNull('FIM')->orderByDesc('FIM')->value('FIM');
 
         if ($fim === null) {
@@ -214,6 +219,48 @@ class Vigia extends Command
                 'lote_id' => (int) $lotes->first()->LOTE_ID,
                 'lotes' => $lotes->count(),
                 'minutos' => self::minutos($lotes->first()->PUBLICADO_EM, $agora),
+            ]));
+    }
+
+    /** $hora em [inicio, fim) com HH:MM; inicio > fim atravessa a meia-noite; inicio == fim é o dia todo */
+    private static function dentroDoHorario(string $hora, string $inicio, string $fim): bool
+    {
+        $inicio = str_pad(trim($inicio), 5, '0', STR_PAD_LEFT);
+        $fim = str_pad(trim($fim), 5, '0', STR_PAD_LEFT);
+
+        if ($inicio === $fim) {
+            return true;
+        }
+
+        return $inicio < $fim
+            ? $hora >= $inicio && $hora < $fim
+            : $hora >= $inicio || $hora < $fim;
+    }
+
+    /**
+     * Notificação ERRO que ninguém mais reenvia: tentativas esgotadas, ou sem lote PREPARADO reservado
+     * (ex.: "Montagem interrompida com requisições gravadas e sem lote pendente; conferir" do LiberarLoja).
+     * O despachante só retoma ERRO com tentativa sobrando e lote reservado; estas ficam caladas sem o alerta.
+     */
+    private function notificacaoErroEsgotada(CarbonImmutable $agora, CarbonImmutable $desde): void
+    {
+        GeradorNotificacao::query()
+            ->where('STATUS', NotificacaoStatus::ERRO->value)
+            ->where('CRIADA_EM', '>=', DataSql::de($desde))
+            ->where(fn ($q) => $q->where('TENTATIVAS', '>=', (int) config('gerador.tentativas_max'))
+                ->orWhereNotExists(fn (Builder $q) => $q->select(DB::raw(1))
+                    ->from('GERADOR_LOTES')
+                    ->whereColumn('GERADOR_LOTES.NOTIFICACAO_ID', 'GERADOR_NOTIFICACOES.NOTIFICACAO_ID')
+                    ->where('GERADOR_LOTES.STATUS', LoteStatus::PREPARADO->value)))
+            ->orderBy('NOTIFICACAO_ID')
+            ->get(['NOTIFICACAO_ID', 'LOJA', 'TIPO', 'TENTATIVAS', 'CRIADA_EM', 'ERRO_MSG'])
+            ->each(fn (GeradorNotificacao $n) => $this->alertar('gerador.vigia.notificacao_erro_esgotada', [
+                'loja' => (int) $n->LOJA,
+                'notificacao_id' => (int) $n->NOTIFICACAO_ID,
+                'tipo' => $n->TIPO?->value,
+                'tentativas' => (int) $n->TENTATIVAS,
+                'erro' => mb_substr((string) $n->ERRO_MSG, 0, 300),
+                'minutos' => self::minutos($n->CRIADA_EM, $agora),
             ]));
     }
 
@@ -280,24 +327,32 @@ class Vigia extends Command
         $atrasadas = [];
         $ultimo = null;
         $primeiroH = null;
+        $consideradas = $daNoite->count();
 
         foreach ($daNoite->keys() as $loja) {
             $h = LotesLiberaveis::hojeAs($lojas->get($loja), $agora);
-            $primeiroH = $primeiroH === null || $h->lt($primeiroH) ? $h : $primeiroH;
             $instante = $manhas->get($loja)
                 ?->map(fn (GeradorNotificacao $n): CarbonImmutable => CarbonImmutable::instance($n->ENVIADA_EM ?? $n->CRIADA_EM))
                 ->filter(fn (CarbonImmutable $i): bool => $i->gte($h))
                 ->min();
 
             if ($instante === null) {
+                // Lotes da noite todos SEM_ITENS/SUBSTITUIDO e nenhuma MANHA: nada a notificar, fica fora da conta
+                if ($daNoite->get($loja)->every(fn (GeradorLote $l): bool => in_array($l->STATUS, [LoteStatus::SEM_ITENS, LoteStatus::SUBSTITUIDO], true))) {
+                    $consideradas--;
+
+                    continue;
+                }
                 if ($agora->lt($h->addMinutes($atraso))) {
                     return; // ainda dentro do prazo: o resumo espera
                 }
                 $atrasadas[] = $loja;
+                $primeiroH = $primeiroH === null || $h->lt($primeiroH) ? $h : $primeiroH;
 
                 continue;
             }
 
+            $primeiroH = $primeiroH === null || $h->lt($primeiroH) ? $h : $primeiroH;
             $ultimo = $ultimo === null || $instante->gt($ultimo) ? $instante : $ultimo;
             if ($instante->lte($h->addMinutes(self::NO_HORARIO_MIN))) {
                 $noHorario++;
@@ -306,7 +361,7 @@ class Vigia extends Command
             }
         }
 
-        if (! Cache::add($chave, true, now()->addDays(2))) {
+        if ($consideradas === 0 || ! Cache::add($chave, true, now()->addDays(2))) {
             return;
         }
 
@@ -315,7 +370,7 @@ class Vigia extends Command
         Log::channel('stack')->info('gerador.vigia.resumo_manha', [
             'loja' => null,
             'data' => $agora->toDateString(),
-            'lojas' => $daNoite->count(),
+            'lojas' => $consideradas,
             'notificadas_ate_h15' => $noHorario,
             'atrasadas' => $atrasadas,
             'tempo_total_min' => $ultimo === null ? null : self::minutos($primeiroH, $ultimo),

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Console\Commands\Gerador;
 
 use App\Enums\Gerador\LoteStatus;
+use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
 use App\Gerador\DataSql;
 use App\Gerador\LotesLiberaveis;
 use App\Jobs\LiberarLoja;
 use App\Jobs\PrepararLote;
+use App\Models\Gerador\GeradorLoja;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
 use Carbon\CarbonImmutable;
@@ -58,13 +60,13 @@ class Despachar extends Command
 
     /**
      * Spec 7: loja que ficou inativa leva os lotes pendentes para SEM_ITENS com o motivo.
-     * Só PENDENTE/PREPARADO sem reserva: lote reservado numa notificação segue o caminho dela.
+     * Só PENDENTE/PREPARADO/ERRO sem reserva: lote reservado numa notificação segue o caminho dela.
      * Loja que não está em GERADOR_LOJAS não é tocada (o vigia avisa).
      */
     private function encerrarLojasInativas(): int
     {
         return GeradorLote::query()
-            ->whereIn('STATUS', [LoteStatus::PENDENTE->value, LoteStatus::PREPARADO->value])
+            ->whereIn('STATUS', [LoteStatus::PENDENTE->value, LoteStatus::PREPARADO->value, LoteStatus::ERRO->value])
             ->whereNull('NOTIFICACAO_ID')
             ->whereExists(fn (Builder $q) => $q->select(DB::raw(1))
                 ->from('GERADOR_LOJAS')
@@ -130,14 +132,30 @@ class Despachar extends Command
     {
         $agora = CarbonImmutable::now();
 
+        // Custo fixo: GERADOR_LOJAS uma vez, o ciclo uma vez por H distinto; por loja, só a consulta dos lotes dela
+        $horas = GeradorLoja::query()
+            ->where('ATIVA', 'S')
+            ->get(['LOJA', 'HORA_LIBERACAO'])
+            ->mapWithKeys(fn (GeradorLoja $l): array => [(int) $l->LOJA => $l->HORA_LIBERACAO]);
+        $fimCiclo = [];
+
         $comPreparado = GeradorLote::query()
             ->where('STATUS', LoteStatus::PREPARADO->value)
+            ->where('MODO', Modo::atual()->value)
             ->whereNull('NOTIFICACAO_ID')
             ->whereExists(fn (Builder $q) => self::lojaAtiva($q))
             ->distinct()
             ->pluck('LOJA')
             ->map(fn ($l): int => (int) $l)
-            ->filter(fn (int $loja): bool => $liberaveis->daLoja($loja, $agora)->isNotEmpty());
+            ->filter(fn (int $loja): bool => $horas->has($loja))
+            ->filter(function (int $loja) use ($liberaveis, $horas, $agora, &$fimCiclo): bool {
+                $hora = $liberaveis->horaValida($loja, $horas->get($loja), $agora);
+                if (! array_key_exists($hora, $fimCiclo)) {
+                    $fimCiclo[$hora] = $liberaveis->fimPrimeiroCicloAposH($hora, $agora);
+                }
+
+                return $liberaveis->liberaveis($loja, $agora, $hora, $fimCiclo[$hora])->isNotEmpty();
+            });
 
         $limite = $agora->subSeconds((int) config('gerador.job_timeout') + LiberarLoja::FOLGA_SEGUNDOS);
         $mortas = $this->lojasDeNotificacoes(GeradorNotificacao::query()

@@ -12,6 +12,7 @@ use App\Models\Gerador\GeradorLoja;
 use App\Models\Gerador\GeradorLote;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
@@ -26,9 +27,23 @@ class LotesLiberaveis
     public function daLoja(int $loja, CarbonImmutable $agora): Collection
     {
         $agora = $agora->setTimezone((string) config('app.timezone'));
-        $regra = new RegraLiberacao((string) config('gerador.janela_inicio'));
         $hora = $this->horaDaLoja($loja, $agora);
-        $fimCiclo = $this->fimPrimeiroCicloAposH($hora, $agora);
+
+        return $this->liberaveis($loja, $agora, $hora, $this->fimPrimeiroCicloAposH($hora, $agora));
+    }
+
+    /**
+     * Mesma leitura de daLoja, com H e o fim do ciclo já calculados por quem chama (o despachante lê
+     * GERADOR_LOJAS uma vez e o ciclo uma vez por H distinto). Uma consulta: os lotes da loja.
+     *
+     * @param string               $hora     H já validado (horaValida)
+     * @param ?CarbonImmutable     $fimCiclo fimPrimeiroCicloAposH($hora, $agora)
+     * @return Collection<int, NotificacaoTipo>
+     */
+    public function liberaveis(int $loja, CarbonImmutable $agora, string $hora, ?CarbonImmutable $fimCiclo): Collection
+    {
+        $agora = $agora->setTimezone((string) config('app.timezone'));
+        $regra = new RegraLiberacao((string) config('gerador.janela_inicio'));
 
         return GeradorLote::query()
             ->where('LOJA', $loja)
@@ -47,19 +62,27 @@ class LotesLiberaveis
             });
     }
 
-    /** HORA_LIBERACAO da loja; nula ou vazia = padrão. Hora inválida (ex.: >= 22:00) loga erro e usa o padrão */
-    public function horaDaLoja(int $loja, CarbonImmutable $agora, mixed $hora = false): string
+    /** HORA_LIBERACAO da loja lida do banco, validada (horaValida) */
+    public function horaDaLoja(int $loja, CarbonImmutable $agora): string
+    {
+        return $this->horaValida($loja, GeradorLoja::query()->whereKey($loja)->value('HORA_LIBERACAO'), $agora);
+    }
+
+    /**
+     * H de uma HORA_LIBERACAO já lida; nula ou vazia = padrão. Hora inválida (ex.: >= 22:00) usa o padrão e
+     * loga erro no máximo uma vez por loja por hora (o despachante passa aqui a cada minuto).
+     */
+    public function horaValida(int $loja, ?string $hora, CarbonImmutable $agora): string
     {
         $padrao = (string) config('gerador.hora_liberacao_padrao', '07:00');
-        if ($hora === false) {
-            $hora = GeradorLoja::query()->whereKey($loja)->value('HORA_LIBERACAO');
-        }
         $hora = is_string($hora) && trim($hora) !== '' ? trim($hora) : $padrao;
 
         try {
             (new RegraLiberacao((string) config('gerador.janela_inicio')))->tipo($agora, $hora, $agora); // só valida H
         } catch (InvalidArgumentException $e) {
-            Log::error('gerador.loja.hora_invalida', ['loja' => $loja, 'hora' => $hora, 'padrao' => $padrao, 'erro' => $e->getMessage()]);
+            if (Cache::add('gerador:loja:hora_invalida:'.$loja.':'.$agora->format('YmdH'), true, 3600)) {
+                Log::error('gerador.loja.hora_invalida', ['loja' => $loja, 'hora' => $hora, 'padrao' => $padrao, 'erro' => $e->getMessage()]);
+            }
             $hora = $padrao;
         }
 
@@ -75,7 +98,7 @@ class LotesLiberaveis
     }
 
     /** FIM do primeiro ciclo concluído com INICIO >= hoje às H (hoje = data de $agora no fuso da aplicação) */
-    private function fimPrimeiroCicloAposH(string $hora, CarbonImmutable $agora): ?CarbonImmutable
+    public function fimPrimeiroCicloAposH(string $hora, CarbonImmutable $agora): ?CarbonImmutable
     {
         $fim = GeradorCiclo::query()
             ->whereNotNull('FIM')

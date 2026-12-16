@@ -3,6 +3,9 @@
 namespace Tests\Unit\Gerador;
 
 use App\Gerador\Consolidador;
+use App\Gerador\LinhaResultado;
+use App\Models\Gerador\GeradorLote;
+use InvalidArgumentException;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Tests\TestCase;
@@ -133,5 +136,68 @@ class ConsolidadorTest extends TestCase
         );
 
         $this->assertSame([1], $r->lotesSubstituidos(collect([1, 2, 3])));
+    }
+
+    public function test_promocao_sem_data_inicial_fica_fora(): void
+    {
+        $r = (new Consolidador)->consolidar(collect([$this->promocao(1, ['DATA_INICIAL' => null])]), [], $this->hoje());
+
+        $this->assertSame([], $this->ids($r->linhas));
+        $this->assertSame([1 => 'FORA_DE_VIGENCIA'], $r->descartadas);
+    }
+
+    public function test_promocao_sem_data_final_original_fica_fora_mesmo_com_validade_do_produto(): void
+    {
+        $linha = $this->promocao(1, [
+            'DATA_FINAL_ORIGINAL' => null,
+            'DATA_FINAL' => '2026-12-30 00:00:00',
+            'DATA_VALIDADE_PRODUTO' => '2026-12-30 00:00:00',
+        ]);
+
+        $r = (new Consolidador)->consolidar(collect([$linha]), [], $this->hoje());
+
+        $this->assertSame([1 => 'FORA_DE_VIGENCIA'], $r->descartadas);
+    }
+
+    public function test_normalizar_guarda_data_final_original(): void
+    {
+        $linha = LinhaResultado::normalizar((object) [
+            'ID_TEMPLATE' => 91, 'PROCFIT_TIPO' => 'PROMOCAO', 'DATA_FINAL' => null, 'DATA_VALIDADE_PRODUTO' => '2026-12-30',
+        ]);
+
+        $this->assertNull($linha->DATA_FINAL_ORIGINAL);
+        $this->assertSame('2026-12-30', $linha->DATA_FINAL);
+    }
+
+    public function test_gondola_com_data_final_no_passado_sai(): void
+    {
+        $linha = $this->gondola(20, '55.90', ['DATA_FINAL' => '2026-12-01 00:00:00', 'DATA_FINAL_ORIGINAL' => '2026-12-01 00:00:00']);
+
+        $r = (new Consolidador)->consolidar(collect([$linha]), [], $this->hoje());
+
+        $this->assertSame([20], $this->ids($r->linhas));
+    }
+
+    public function test_promocao_com_inicio_hoje_as_18h_sai_as_15h30(): void
+    {
+        $r = (new Consolidador)->consolidar(collect([$this->promocao(1, ['DATA_INICIAL' => '2026-12-16 18:00:00'])]), [], $this->hoje());
+
+        $this->assertSame([1], $this->ids($r->linhas));
+    }
+
+    public function test_lotes_substituidos_aceita_models(): void
+    {
+        $r = (new Consolidador)->consolidar(collect([$this->gondola(10, '49.90', ['LOTE_ID' => 7])]), [], $this->hoje());
+        $lote = fn (int $id) => (new GeradorLote)->forceFill(['LOTE_ID' => $id]);
+
+        $this->assertSame([8], $r->lotesSubstituidos(collect([$lote(7), $lote(8)])));
+    }
+
+    public function test_lotes_substituidos_recusa_outro_tipo(): void
+    {
+        $r = (new Consolidador)->consolidar(collect(), [], $this->hoje());
+
+        $this->expectException(InvalidArgumentException::class);
+        $r->lotesSubstituidos(collect([(object) ['ID' => 1]]));
     }
 }

@@ -84,13 +84,16 @@ final class Consolidador
             : null;
     }
 
-    /** Inicial <= hoje <= final, por dia; data vazia não limita */
+    /**
+     * Mesma regra de DailyProductsQuery: precisa das duas datas e inicial <= hoje <= final, por dia.
+     * A data final é a da tabela (DATA_FINAL_ORIGINAL), não a preenchida com a validade do produto.
+     */
     private function vigente(object $linha, CarbonImmutable $hoje): bool
     {
         $inicial = $this->dia($linha->DATA_INICIAL ?? null);
-        $final = $this->dia($linha->DATA_FINAL ?? null);
+        $final = $this->dia(property_exists($linha, 'DATA_FINAL_ORIGINAL') ? $linha->DATA_FINAL_ORIGINAL : ($linha->DATA_FINAL ?? null));
 
-        return ($inicial === null || $inicial <= $hoje) && ($final === null || $final >= $hoje);
+        return $inicial !== null && $final !== null && $inicial <= $hoje && $final >= $hoje;
     }
 
     private function dia(mixed $data): ?CarbonImmutable

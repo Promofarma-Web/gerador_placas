@@ -71,6 +71,9 @@ final class LinhaResultado
             $item->SUBTITULO_2 ?? null,
         );
 
+        /** Valor da tabela antes do preenchimento abaixo: promoção sem data final de verdade não é vigente */
+        $item->DATA_FINAL_ORIGINAL = $item->DATA_FINAL ?? null;
+
         if (($item->DATA_FINAL ?? null) == null) {
             $item->DATA_FINAL = $item->DATA_VALIDADE_PRODUTO ?? null;
         }

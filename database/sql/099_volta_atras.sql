@@ -6,9 +6,13 @@
      virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
      volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
 
-   ANTES DESTE SCRIPT (fora do banco, nesta ordem)
-     1. GERADOR_MODO=sombra no app e parar os workers da fila;
-     2. religar o timer: systemctl enable --now gerador-placas-recover.timer.
+   ANTES DESTE SCRIPT (fora do banco)
+     GERADOR_MODO=sombra e GERADOR_NOTIFICAR_LOJAS=false no app e parar os
+     workers da fila.
+   DEPOIS DESTE SCRIPT
+     religar o timer (systemctl enable --now gerador-placas-recover.timer) só
+     depois que o "Registro controle diario" voltar a gravar linhas — mesma
+     ordem do docs/runbook-gerador-fila.md, seção 4.
 
    O QUE FAZ (job "PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS")
      1. Agenda 2367 "execução diária" exatamente como era: diário

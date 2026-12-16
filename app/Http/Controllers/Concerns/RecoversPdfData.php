@@ -25,7 +25,7 @@ trait RecoversPdfData
             )
             ->join(
                 'PBS_PROMOFARMA_DADOS.dbo.ETIQUETA_PLACAS_RESULTADO as C',
-                'C.IMPRESSAO_ETIQUETA_PLACA',
+                'C.ID',
                 '=',
                 'B.ETIQUETA_PLACAS_RESULTADO_ID',
             )

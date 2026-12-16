@@ -14,6 +14,9 @@ return [
     'tentativas_max' => 3,
     'backoff' => [60, 300, 900],
 
+    // Tempo máximo, em segundos, de uma execução do job PrepararLote.
+    'job_timeout' => (int) env('GERADOR_JOB_TIMEOUT', 600),
+
     'cache_dir' => storage_path('app/cache-imagens'),
     'sombra_dir' => storage_path('app/sombra'),
 

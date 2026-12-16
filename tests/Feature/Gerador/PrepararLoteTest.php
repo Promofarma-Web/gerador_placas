@@ -78,11 +78,7 @@ class PrepararLoteTest extends TestCase
         Http::fake(['*' => Http::response('erro', 500)]);
         $lote = $this->loteComLinha();
 
-        try {
-            $this->rodar($lote);
-            $this->fail('Devia relançar');
-        } catch (\RuntimeException) {
-        }
+        $this->rodar($lote);
 
         $lote->refresh();
         $this->assertSame(LoteStatus::ERRO, $lote->STATUS);
@@ -144,12 +140,35 @@ class PrepararLoteTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_failed_tira_o_lote_de_preparando(): void
+    {
+        $lote = $this->loteComLinha();
+
+        (new PrepararLote($lote->LOTE_ID))->failed(null);
+
+        $lote->refresh();
+        $this->assertSame(LoteStatus::ERRO, $lote->STATUS);
+        $this->assertSame('job falhou sem exceção', $lote->ERRO_MSG);
+        $this->assertSame(1, (int) $lote->TENTATIVAS);
+    }
+
+    public function test_failed_nao_mexe_em_lote_fora_de_preparando(): void
+    {
+        $lote = $this->loteComLinha(['STATUS' => LoteStatus::PREPARADO]);
+
+        (new PrepararLote($lote->LOTE_ID))->failed(new \RuntimeException('x'));
+
+        $this->assertSame(LoteStatus::PREPARADO, $lote->refresh()->STATUS);
+    }
+
     public function test_configuracao_da_fila(): void
     {
         $job = new PrepararLote(1);
 
         $this->assertSame('preparar', $job->queue);
         $this->assertSame(3, $job->tries);
+        $this->assertSame(600, $job->timeout);
+        $this->assertTrue($job->failOnTimeout);
         $this->assertSame([60, 300, 900], $job->backoff());
     }
 }

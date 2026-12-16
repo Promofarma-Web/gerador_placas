@@ -27,9 +27,15 @@ class PrepararLote implements ShouldQueue
 
     public int $tries;
 
+    public int $timeout;
+
+    /** Estourou o tempo: a fila marca como falho e chama failed() */
+    public bool $failOnTimeout = true;
+
     public function __construct(public int $loteId)
     {
         $this->tries = (int) config('gerador.tentativas_max');
+        $this->timeout = (int) config('gerador.job_timeout');
         $this->onQueue('preparar');
     }
 
@@ -86,17 +92,42 @@ class PrepararLote implements ShouldQueue
 
             $this->registrar($lote, $inicio, $resultado['cached'], $resultado['downloaded']);
         } catch (Throwable $e) {
-            $tentativas = (int) $lote->TENTATIVAS + 1;
+            /** O contador da fila é quem manda; TENTATIVAS é só informativo */
+            $ultima = $this->attempts() >= $this->tries;
 
-            /** Ainda com tentativa: volta a PREPARANDO para a nova execução da fila não cair na guarda */
-            $lote->update([
-                'STATUS' => $tentativas < (int) config('gerador.tentativas_max') ? LoteStatus::PREPARANDO : LoteStatus::ERRO,
-                'ERRO_MSG' => mb_substr($e->getMessage(), 0, 1000),
-                'TENTATIVAS' => $tentativas,
-            ]);
+            try {
+                $lote->update([
+                    'STATUS' => $ultima ? LoteStatus::ERRO : LoteStatus::PREPARANDO,
+                    'ERRO_MSG' => mb_substr($e->getMessage(), 0, 1000),
+                    'TENTATIVAS' => (int) $lote->TENTATIVAS + 1,
+                ]);
+            } catch (Throwable $falhaAoGravar) {
+                report($e);
 
-            throw $e;
+                throw $falhaAoGravar;
+            }
+
+            /** Última tentativa: fica ERRO e termina sem relançar; antes disso relança para a fila repetir */
+            if (! $ultima) {
+                throw $e;
+            }
         }
+    }
+
+    /** Falha que o catch não pega (timeout, kill, falta de memória): tira o lote de PREPARANDO */
+    public function failed(?Throwable $e): void
+    {
+        $lote = GeradorLote::find($this->loteId);
+
+        if ($lote === null || $lote->STATUS !== LoteStatus::PREPARANDO) {
+            return;
+        }
+
+        $lote->update([
+            'STATUS' => LoteStatus::ERRO,
+            'ERRO_MSG' => mb_substr($e?->getMessage() ?? 'job falhou sem exceção', 0, 1000),
+            'TENTATIVAS' => (int) $lote->TENTATIVAS + 1,
+        ]);
     }
 
     private function registrar(GeradorLote $lote, int $inicio, int $cache, int $api): void

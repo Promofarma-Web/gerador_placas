@@ -108,7 +108,8 @@ final class Consolidador
 
     private function chave(object $linha): string
     {
-        return $linha->PRODUTO . '|' . $linha->ID_TEMPLATE;
+        /** Inteiros: o driver pode devolver número ou texto, e a chave de $vigente é montada assim */
+        return (int) $linha->PRODUTO . '|' . (int) $linha->ID_TEMPLATE;
     }
 
     /** "55,90" e "55.9" são o mesmo preço */

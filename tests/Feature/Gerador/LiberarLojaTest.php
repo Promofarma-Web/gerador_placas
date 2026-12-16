@@ -327,6 +327,9 @@ class LiberarLojaTest extends TestCase
         $this->assertCount(1, glob($this->sombra.'/img/print-*.pdf'));
         $this->assertSame([], glob($this->publico.'/img/*.pdf'), 'PDF da sombra não pode ir para public/img');
         $this->assertSame($this->publico, public_path(), 'A pasta pública volta ao normal depois da sombra');
+        $lote->refresh();
+        $this->assertSame(LoteStatus::LIBERADO, $lote->STATUS, 'Lote da sombra não fica PREPARADO para sempre');
+        $this->assertNotNull($lote->LIBERADO_EM);
     }
 
     public function test_lote_de_producao_nao_entra_na_sombra(): void
@@ -565,6 +568,7 @@ class LiberarLojaTest extends TestCase
         $lote = $this->lote('2026-12-15 23:00:00');
         // Worker morto depois da reserva e antes de gravar as requisições
         $antiga = app(MontadorLoja::class)->reservar(8, CarbonImmutable::now());
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 07:28:00')); // 13 min depois: passou de job_timeout + 120 s
 
         $this->rodar();
 
@@ -586,6 +590,7 @@ class LiberarLojaTest extends TestCase
         $montador = app(MontadorLoja::class);
         $n = $montador->reservar(8, CarbonImmutable::now());
         $montador->montar($n);
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 07:28:00'));
 
         $this->rodar();
 
@@ -697,6 +702,150 @@ class LiberarLojaTest extends TestCase
         $this->assertSame(3, $job->tries);
         $this->assertSame(600, $job->timeout);
         $this->assertSame([60, 300, 900], $job->backoff());
+    }
+
+    public function test_w2_nao_mexe_em_montagem_recente_de_w1(): void
+    {
+        $this->fakeHttp();
+        $this->cicloDasSete();
+        $lote = $this->lote('2026-12-15 23:00:00');
+        $montador = app(MontadorLoja::class);
+        // W1 reservou e está gerando os PDFs
+        $n1 = $montador->reservar(8, CarbonImmutable::now());
+
+        // A fila entrega o mesmo job a W2 (retry_after): 5 min depois, W1 ainda está dentro do timeout
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 07:20:00'));
+        $this->rodar();
+
+        $this->assertSame(NotificacaoStatus::MONTANDO, $n1->fresh()->STATUS);
+        $this->assertSame((int) $n1->NOTIFICACAO_ID, (int) $lote->fresh()->NOTIFICACAO_ID);
+        $this->assertSame(1, GeradorNotificacao::query()->count());
+        Http::assertSentCount(0);
+
+        // W1 termina normalmente: um envio só
+        $montagem = $montador->montar($n1);
+        app(EnvioNotificacao::class)->enviar($n1->fresh(), $montagem['registros'], true);
+
+        $this->assertCount(1, $this->envios());
+        $this->assertSame(NotificacaoStatus::ENVIADA, $n1->fresh()->STATUS);
+    }
+
+    public function test_w1_atrasado_nao_envia_depois_que_w2_desfez(): void
+    {
+        $this->fakeHttp();
+        $this->cicloDasSete();
+        $lote = $this->lote('2026-12-15 23:00:00');
+        $montador = app(MontadorLoja::class);
+        $n1 = $montador->reservar(8, CarbonImmutable::now());
+        $registrosDeW1 = null;
+
+        // 13 min depois W1 é dado como morto: W2 desfaz n1, reserva de novo e envia n2
+        $this->travelTo(CarbonImmutable::parse('2026-12-16 07:28:00'));
+        $this->rodar();
+
+        $this->assertSame(NotificacaoStatus::ERRO, $n1->fresh()->STATUS);
+        $n2 = GeradorNotificacao::query()->whereKeyNot($n1->NOTIFICACAO_ID)->sole();
+        $this->assertSame(NotificacaoStatus::ENVIADA, $n2->STATUS);
+        $this->assertCount(1, $this->envios());
+
+        // W1 acorda: a montagem não confirma a posse e falha; o envio atrasado de n1 não sai
+        try {
+            $registrosDeW1 = $montador->montar($n1)['registros'];
+            $this->fail('A montagem de uma notificação desfeita não pode ser confirmada.');
+        } catch (\RuntimeException) {
+        }
+        $this->assertNull($registrosDeW1);
+        $n1Antigo = GeradorNotificacao::find($n1->NOTIFICACAO_ID);
+        app(EnvioNotificacao::class)->enviar($n1Antigo, [['requisicao' => 1, 'paths' => ['print-x.pdf'], 'folhas' => [], 'gondola' => []]], true);
+
+        $this->assertCount(1, $this->envios());
+        $this->assertSame(NotificacaoStatus::ERRO, $n1->fresh()->STATUS);
+        $this->assertSame((int) $n2->NOTIFICACAO_ID, (int) $lote->fresh()->NOTIFICACAO_ID);
+    }
+
+    public function test_montagem_sem_posse_nao_grava_requisicoes(): void
+    {
+        $montador = app(MontadorLoja::class);
+        $n = null;
+        // Enquanto W1 baixa as imagens, W2 desfaz a notificação
+        Http::fake(function (Request $r) use (&$n, $montador) {
+            if (str_starts_with($r->url(), self::URL_TEMPLATES)) {
+                $montador->desfazer($n, 'W2 desfez');
+
+                return Http::response($this->imagem());
+            }
+
+            return Http::response(['id' => 1], 201);
+        });
+        $this->cicloDasSete();
+        $this->lote('2026-12-15 23:00:00');
+        $n = $montador->reservar(8, CarbonImmutable::now());
+        // A montagem lê os lotes antes de baixar as imagens: o desfazer de W2 chega depois da leitura
+
+        try {
+            $montador->montar($n);
+            $this->fail('A montagem sem posse precisa falhar.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('posse', $e->getMessage());
+        }
+
+        $this->assertSame(0, RequestGeneratorImage::query()->count());
+        $this->assertSame(0, $this->api()->table('GERADOR_LOTE_REQUISICOES')->count());
+        $this->assertSame(NotificacaoStatus::ERRO, $n->fresh()->STATUS);
+        $this->assertSame([], $this->envios());
+    }
+
+    public function test_falha_permanente_na_montagem_esgota_o_lote(): void
+    {
+        config(['gerador.tentativas_max' => 2]);
+        Http::fake(['templates.test/*' => Http::response('fora do ar', 500), 'notificacao.test/*' => Http::response(['id' => 1], 201)]);
+        $this->cicloDasSete();
+        $lote = $this->lote('2026-12-15 23:00:00');
+
+        foreach ([1, 2] as $tentativa) {
+            try {
+                $this->rodar();
+                $this->fail('Devia falhar');
+            } catch (\RuntimeException) {
+            }
+            $this->assertSame($tentativa, (int) $lote->fresh()->TENTATIVAS);
+        }
+
+        $lote->refresh();
+        $this->assertSame(LoteStatus::ERRO, $lote->STATUS);
+        $this->assertNotEmpty($lote->ERRO_MSG);
+        $this->assertNull($lote->NOTIFICACAO_ID);
+
+        // O lote esgotado não é mais reservado: nenhuma notificação nova
+        $this->rodar();
+        $this->assertSame(2, GeradorNotificacao::query()->count());
+        $this->assertSame([], $this->envios());
+    }
+
+    public function test_montando_antiga_sem_lotes_pendentes_vira_vazia(): void
+    {
+        $this->fakeHttp();
+        $n = GeradorNotificacao::create(['LOJA' => 8, 'MODO' => Modo::PRODUCAO, 'TIPO' => NotificacaoTipo::MANHA, 'STATUS' => NotificacaoStatus::MONTANDO, 'CRIADA_EM' => '2026-12-16 06:00:00']);
+        Fabrica::lote(['STATUS' => LoteStatus::SUBSTITUIDO, 'NOTIFICACAO_ID' => $n->NOTIFICACAO_ID]);
+
+        $this->rodar();
+
+        $this->assertSame(NotificacaoStatus::VAZIA, $n->fresh()->STATUS);
+        $this->assertSame([], $this->envios());
+    }
+
+    public function test_fila_e_lock_cobrem_o_timeout(): void
+    {
+        $job = new LiberarLoja(8);
+
+        $this->assertSame(600 * 3 + 60 + 300 + 900, $job->uniqueFor);
+        $this->assertGreaterThan(600, (int) config('queue.connections.database.retry_after'));
+        $middleware = $job->middleware();
+        $this->assertCount(1, $middleware);
+        $this->assertInstanceOf(\Illuminate\Queue\Middleware\WithoutOverlapping::class, $middleware[0]);
+        $this->assertSame('8', $middleware[0]->key);
+        $this->assertGreaterThanOrEqual(720, $middleware[0]->expiresAfter);
+        $this->assertNull($middleware[0]->releaseAfter, 'A cópia repetida é descartada, não volta para a fila');
     }
 
     public function test_envio_so_pelo_envio_notificacao(): void

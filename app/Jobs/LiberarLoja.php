@@ -10,11 +10,13 @@ use App\Enums\Gerador\NotificacaoTipo;
 use App\Gerador\EnvioNotificacao;
 use App\Gerador\MontadorLoja;
 use App\Gerador\RegistrosNotificacao;
+use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use LogicException;
@@ -40,11 +42,33 @@ class LiberarLoja implements ShouldQueue, ShouldBeUnique
 
     public bool $failOnTimeout = true;
 
+    /** Segundos de lock do ShouldBeUnique: todas as tentativas com suas esperas */
+    public int $uniqueFor;
+
+    /** Margem sobre o job_timeout para dar um worker como morto */
+    private const FOLGA_SEGUNDOS = 120;
+
     public function __construct(public int $loja)
     {
         $this->tries = (int) config('gerador.tentativas_max');
         $this->timeout = (int) config('gerador.job_timeout');
+        $this->uniqueFor = $this->timeout * $this->tries + (int) array_sum((array) config('gerador.backoff'));
         $this->onQueue('liberar');
+    }
+
+    /**
+     * Uma execução por loja de cada vez, mesmo se a fila reentregar o job ainda em execução.
+     * dontRelease: a cópia repetida é descartada (não gasta tentativa nem volta para a fila); o
+     * agendador despacha de novo no minuto seguinte se ainda houver lote liberável.
+     * expireAfter cobre o timeout com folga, para o lock de um worker morto não durar para sempre.
+     */
+    public function middleware(): array
+    {
+        return [
+            (new WithoutOverlapping((string) $this->loja))
+                ->expireAfter($this->timeout + self::FOLGA_SEGUNDOS)
+                ->dontRelease(),
+        ];
     }
 
     /** Um job por loja na fila (lock em cache no banco) */
@@ -61,7 +85,9 @@ class LiberarLoja implements ShouldQueue, ShouldBeUnique
 
     public function handle(MontadorLoja $montador, EnvioNotificacao $envio, RegistrosNotificacao $registros): void
     {
-        $this->retomar($montador, $envio, $registros);
+        if (! $this->retomar($montador, $envio, $registros)) {
+            return;
+        }
 
         $inicio = hrtime(true);
         $n = $montador->reservar($this->loja, CarbonImmutable::now());
@@ -92,20 +118,63 @@ class LiberarLoja implements ShouldQueue, ShouldBeUnique
         $this->registrar($n, $inicio, $montagem['metricas']);
     }
 
-    private function retomar(MontadorLoja $montador, EnvioNotificacao $envio, RegistrosNotificacao $registros): void
+    /**
+     * Retoma o que uma execução anterior deixou pela metade. Devolve false quando outra execução desta
+     * loja pode estar viva (MONTANDO mais nova que job_timeout + 120 s): aí não mexe em nada.
+     * A fila database reentrega um job ainda em execução depois do retry_after; desfazer a montagem
+     * de um worker vivo abriria espaço para dois envios.
+     */
+    private function retomar(MontadorLoja $montador, EnvioNotificacao $envio, RegistrosNotificacao $registros): bool
     {
-        $pendentes = GeradorNotificacao::query()
+        $limite = CarbonImmutable::now()->subSeconds((int) config('gerador.job_timeout') + self::FOLGA_SEGUNDOS);
+
+        $abertas = GeradorNotificacao::query()
             ->where('LOJA', $this->loja)
-            ->whereIn('STATUS', [NotificacaoStatus::MONTANDO->value, NotificacaoStatus::ERRO->value])
-            ->whereExists(fn ($q) => $q->select(DB::raw(1))
-                ->from('GERADOR_LOTES')
-                ->whereColumn('GERADOR_LOTES.NOTIFICACAO_ID', 'GERADOR_NOTIFICACOES.NOTIFICACAO_ID')
-                ->where('GERADOR_LOTES.STATUS', LoteStatus::PREPARADO->value))
+            // Toda MONTANDO; ERRO só com lote ainda reservado (as desfeitas não voltam a contar)
+            ->where(fn ($q) => $q->where('STATUS', NotificacaoStatus::MONTANDO->value)
+                ->orWhere(fn ($q) => $q->where('STATUS', NotificacaoStatus::ERRO->value)
+                    ->whereExists(fn ($q) => $q->select(DB::raw(1))
+                        ->from('GERADOR_LOTES')
+                        ->whereColumn('GERADOR_LOTES.NOTIFICACAO_ID', 'GERADOR_NOTIFICACOES.NOTIFICACAO_ID')
+                        ->where('GERADOR_LOTES.STATUS', LoteStatus::PREPARADO->value))))
             ->orderBy('NOTIFICACAO_ID')
             ->get();
 
-        foreach ($pendentes as $n) {
-            if (! $montador->montada($n)) {
+        $recente = $abertas->first(fn (GeradorNotificacao $n): bool => $n->STATUS === NotificacaoStatus::MONTANDO
+            && ($n->CRIADA_EM === null || $n->CRIADA_EM->greaterThanOrEqualTo($limite)));
+
+        if ($recente !== null) {
+            Log::info('gerador.liberar.em_andamento', ['notificacao_id' => $recente->NOTIFICACAO_ID, 'loja' => $this->loja]);
+
+            return false;
+        }
+
+        $comLotes = GeradorLote::query()
+            ->whereIn('NOTIFICACAO_ID', $abertas->pluck('NOTIFICACAO_ID')->all() ?: [0])
+            ->where('STATUS', LoteStatus::PREPARADO->value)
+            ->distinct()
+            ->pluck('NOTIFICACAO_ID')
+            ->map(fn ($id): int => (int) $id)
+            ->flip();
+
+        foreach ($abertas as $n) {
+            $montada = $montador->montada($n);
+
+            if (! $comLotes->has((int) $n->NOTIFICACAO_ID)) {
+                // MONTANDO de execução morta sem lote pendente: não pode ficar MONTANDO para sempre
+                if ($n->STATUS === NotificacaoStatus::MONTANDO) {
+                    GeradorNotificacao::query()
+                        ->whereKey($n->NOTIFICACAO_ID)
+                        ->where('STATUS', NotificacaoStatus::MONTANDO->value)
+                        ->update($montada
+                            ? ['STATUS' => NotificacaoStatus::ERRO->value, 'ERRO_MSG' => 'Montagem interrompida com requisições gravadas e sem lote pendente; conferir']
+                            : ['STATUS' => NotificacaoStatus::VAZIA->value, 'ERRO_MSG' => 'Montagem interrompida sem lote pendente']);
+                }
+
+                continue;
+            }
+
+            if (! $montada) {
                 if ($n->STATUS === NotificacaoStatus::MONTANDO) {
                     $montador->desfazer($n, 'Montagem interrompida antes de gravar as requisições');
                 }
@@ -124,6 +193,8 @@ class LiberarLoja implements ShouldQueue, ShouldBeUnique
             $this->enviar($envio, $n, $registros->daNotificacao($n));
             $this->registrar($n, $inicio, ['imagens_cache' => 0, 'imagens_api' => 0, 'pdfs' => 0, 'ciclo_id' => null]);
         }
+
+        return true;
     }
 
     private function enviar(EnvioNotificacao $envio, GeradorNotificacao $n, array $registros): void

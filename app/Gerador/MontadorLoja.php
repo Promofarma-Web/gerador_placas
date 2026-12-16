@@ -207,11 +207,34 @@ class MontadorLoja
                     'ERRO_MSG' => mb_substr($mensagem, 0, 4000),
                 ]);
 
-            if ($marcada === 1) {
+            if ($marcada !== 1) {
+                return;
+            }
+
+            /*
+             * Os lotes voltam para a fila contando a tentativa: uma falha permanente na montagem
+             * não fica em laço o dia todo. Ao chegar em gerador.tentativas_max, o lote vira ERRO
+             * (a reserva só pega PREPARADO).
+             */
+            $ids = GeradorLote::query()
+                ->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)
+                ->where('STATUS', LoteStatus::PREPARADO->value)
+                ->pluck('LOTE_ID')
+                ->map(fn ($id): int => (int) $id);
+            $erroLote = mb_substr('Liberação falhou: '.$mensagem, 0, 1000);
+
+            foreach ($ids->chunk(self::BLOCO) as $bloco) {
                 GeradorLote::query()
+                    ->whereIn('LOTE_ID', $bloco->values()->all())
                     ->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)
+                    ->increment('TENTATIVAS', 1, ['NOTIFICACAO_ID' => null, 'ERRO_MSG' => $erroLote]);
+
+                GeradorLote::query()
+                    ->whereIn('LOTE_ID', $bloco->values()->all())
+                    ->whereNull('NOTIFICACAO_ID')
                     ->where('STATUS', LoteStatus::PREPARADO->value)
-                    ->update(['NOTIFICACAO_ID' => null]);
+                    ->where('TENTATIVAS', '>=', (int) config('gerador.tentativas_max'))
+                    ->update(['STATUS' => LoteStatus::ERRO->value]);
             }
         });
 
@@ -276,6 +299,7 @@ class MontadorLoja
         }
 
         $this->marcarLotes($n, $substituidos, $semItens);
+        $this->confirmarPosse($n);
 
         return $registros;
     }
@@ -303,9 +327,29 @@ class MontadorLoja
             app()->usePublicPath($publica);
         }
 
-        $conexao->transaction(fn () => $this->marcarLotes($n, $substituidos, $semItens));
+        $conexao->transaction(function () use ($n, $substituidos, $semItens): void {
+            $this->marcarLotes($n, $substituidos, $semItens);
+            $this->confirmarPosse($n);
+        });
 
         return $registros;
+    }
+
+    /**
+     * Última escrita antes do commit: confirma que a notificação ainda é desta execução (MONTANDO).
+     * Se outra execução a desfez no meio da montagem, lança e a transação volta atrás inteira:
+     * nenhuma requisição fica gravada para uma notificação que não é mais nossa.
+     */
+    private function confirmarPosse(GeradorNotificacao $n): void
+    {
+        $confirmada = GeradorNotificacao::query()
+            ->whereKey($n->NOTIFICACAO_ID)
+            ->where('STATUS', NotificacaoStatus::MONTANDO->value)
+            ->update(['ERRO_MSG' => null]);
+
+        if ($confirmada !== 1) {
+            throw new RuntimeException("Notificação {$n->NOTIFICACAO_ID} deixou de estar MONTANDO durante a montagem: sem posse, nada é gravado");
+        }
     }
 
     private function marcarLotes(GeradorNotificacao $n, array $substituidos, array $semItens): void

@@ -420,4 +420,36 @@ class EnvioNotificacaoTest extends TestCase
             \App\Dto\Notification::fromStore(8, view('notification-content', ['registros' => [], 'pendentes' => []])),
         );
     }
+
+    public function test_notificacao_desfeita_nao_e_reivindicavel(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+        $registros = (new RegistrosNotificacao)->daNotificacao($n);
+        // Outra execução desfez a reserva: ERRO e lotes de volta à fila
+        $n->update(['STATUS' => NotificacaoStatus::ERRO]);
+        GeradorLote::query()->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)->update(['NOTIFICACAO_ID' => null]);
+
+        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+
+        Http::assertNothingSent();
+        $this->assertSame(NotificacaoStatus::ERRO, $n->fresh()->STATUS);
+    }
+
+    public function test_sombra_encerra_os_lotes_da_notificacao_de_sombra(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $n = $this->notificacaoMontada();
+        $n->update(['MODO' => Modo::SOMBRA]);
+
+        $this->enviar($n);
+
+        Http::assertNothingSent();
+        $this->assertSame(NotificacaoStatus::SOMBRA, $n->fresh()->STATUS);
+        $lote = GeradorLote::query()->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)->sole();
+        $this->assertSame(LoteStatus::LIBERADO, $lote->STATUS);
+        $this->assertNotNull($lote->LIBERADO_EM);
+        $this->assertSame(0, GeradorGondolaVigente::query()->count());
+    }
 }

@@ -72,10 +72,21 @@ final class EnvioNotificacao
                 Log::warning('gerador.envio.bloqueado_notificar_lojas', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA]);
             }
             // Condicional no banco: uma cópia antiga em memória nunca rebaixa uma notificação já enviada
-            GeradorNotificacao::query()
-                ->whereKey($n->NOTIFICACAO_ID)
-                ->whereIn('STATUS', self::valores(self::ENVIAVEIS))
-                ->update(['STATUS' => NotificacaoStatus::SOMBRA->value]);
+            DB::connection('sqlsrv_secondary')->transaction(function () use ($n): void {
+                $sombra = GeradorNotificacao::query()
+                    ->whereKey($n->NOTIFICACAO_ID)
+                    ->whereIn('STATUS', self::valores(self::ENVIAVEIS))
+                    ->update(['STATUS' => NotificacaoStatus::SOMBRA->value]);
+
+                // Lotes da sombra encerram aqui (nada foi enviado). Lote de PRODUCAO bloqueado pela
+                // segunda chave continua PREPARADO e reservado: não é dado como liberado sem ter saído.
+                if ($sombra === 1 && $n->MODO === Modo::SOMBRA) {
+                    GeradorLote::query()
+                        ->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)
+                        ->where('STATUS', LoteStatus::PREPARADO->value)
+                        ->update(['STATUS' => LoteStatus::LIBERADO->value, 'LIBERADO_EM' => now()]);
+                }
+            });
             $n->refresh();
 
             return;
@@ -99,6 +110,11 @@ final class EnvioNotificacao
         $reivindicada = GeradorNotificacao::query()
             ->whereKey($n->NOTIFICACAO_ID)
             ->whereIn('STATUS', self::valores(self::ENVIAVEIS))
+            // Só com lote ainda reservado e PREPARADO: uma notificação desfeita nunca é reivindicável
+            ->whereExists(fn ($q) => $q->select(DB::raw(1))
+                ->from('GERADOR_LOTES')
+                ->whereColumn('GERADOR_LOTES.NOTIFICACAO_ID', 'GERADOR_NOTIFICACOES.NOTIFICACAO_ID')
+                ->where('GERADOR_LOTES.STATUS', LoteStatus::PREPARADO->value))
             ->update([
                 'STATUS' => NotificacaoStatus::ENVIO_INCERTO->value,
                 'ERRO_MSG' => 'Envio em andamento desde ' . now()->format('Y-m-d H:i:s') . '; se ficar assim, conferir na intranet.',

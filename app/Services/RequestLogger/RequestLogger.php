@@ -20,7 +20,8 @@ final class RequestLogger
     {
 
 
-        return DB::transaction(function () use ($payload, $origin): RequestGeneratorImage {
+        /** As tabelas REQUISICOES_* ficam no promofarma_api: a transação precisa abrir nessa conexão (M5) */
+        return DB::connection('sqlsrv_secondary')->transaction(function () use ($payload, $origin): RequestGeneratorImage {
             $request = RequestGeneratorImage::query()->create([
                 ...$payload->toAttributes(),
                 'ORIGEM_IMPRESSAO' => $origin->value,

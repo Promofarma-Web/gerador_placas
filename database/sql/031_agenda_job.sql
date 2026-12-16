@@ -3,8 +3,8 @@
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
-     volta atrás : 099
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+     volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
 
    O QUE FAZ (spec 6.3)
      1. Agenda 2367 "execução diária" do job
@@ -22,9 +22,18 @@
      encontrado, o script para sem mudar nada.
 
    QUANDO RODAR
-     Na virada, depois do 032. Se @COM_D1 = 1, rodar também o 040 (D1) na
-     mesma virada: sem D1, rodar o passo 1 de madrugada cria lote de gôndola
-     com o preço da madrugada e bloqueia a segunda troca (spec 6.1).
+     Último script da virada, depois do 030 (PRODUCAO).
+     @COM_D1 = 0 é o padrão. @COM_D1 = 1 só com o 040 (D1) já aplicado: o
+     script confere o texto do D1 na procedure (sys.sql_modules do
+     PBS_PROMOFARMA_DADOS) e para se não achar. Sem D1, rodar o passo 1 de
+     madrugada cria lote de gôndola com o preço da madrugada e bloqueia a
+     segunda troca (spec 6.1).
+     Não roda com o job em execução: esperar o ciclo terminar.
+
+   GUARDAR A SAÍDA "ANTES"
+     O script mostra a agenda como está antes de mudar. SALVAR essa saída
+     (copiar a grade ou "Salvar resultados como"): é a referência do 099 se a
+     agenda real for diferente da que o 099 recoloca (30 min, 07:00–23:59).
      Conferir no app: com @COM_D1 = 0, o vigia precisa de
      GERADOR_VIGIA_CICLO_INICIO=07:00 (senão alerta "ciclo atrasado" de
      madrugada). O padrão do app (00:00–24:00) corresponde a @COM_D1 = 1.
@@ -40,7 +49,7 @@ GO
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
-DECLARE @COM_D1 bit = 1;   -- 1 = 24 h (D1 aprovada e aplicada pelo 040); 0 = das 07:00 às 23:59
+DECLARE @COM_D1 bit = 0;   -- 0 = das 07:00 às 23:59 (padrão); 1 = 24 h, só com o D1 aplicado pelo 040
 
 DECLARE @JOB         sysname = N'PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS';
 DECLARE @SCHEDULE_ID int     = 2367;
@@ -48,6 +57,8 @@ DECLARE @job_id      uniqueidentifier;
 DECLARE @qtd         int;
 DECLARE @id_passo1   int;
 DECLARE @id_result   int;
+DECLARE @rodando     int;
+DECLARE @def_proc    nvarchar(max);
 DECLARE @inicio      int = CASE WHEN @COM_D1 = 1 THEN 0 ELSE 70000 END;   -- HHMMSS
 
 /* ---------- conferências (abortam sem mudar nada) ---------- */
@@ -62,6 +73,48 @@ IF @job_id IS NULL
 BEGIN
     RAISERROR('Job nao encontrado pelo nome. Nada foi alterado.', 16, 1);
     RETURN;
+END;
+
+-- job em execução agora? (última sessão do Agent, início sem fim)
+WITH sessao AS (
+    SELECT TOP (1) ss.session_id
+    FROM dbo.syssessions AS ss
+    ORDER BY ss.agent_start_date DESC
+),
+ativa AS (
+    SELECT a.job_id
+    FROM dbo.sysjobactivity AS a
+    JOIN sessao AS se ON se.session_id = a.session_id
+    WHERE a.job_id = @job_id
+      AND a.start_execution_date IS NOT NULL
+      AND a.stop_execution_date IS NULL
+)
+SELECT @rodando = COUNT(1) FROM ativa;
+
+IF @rodando > 0
+BEGIN
+    RAISERROR('O job esta rodando agora. Esperar o ciclo terminar e rodar este script de novo. Nada foi alterado.', 16, 1);
+    RETURN;
+END;
+
+-- 24 h só com o D1 aplicado (texto do 040 na definição, lida no próprio PBS_PROMOFARMA_DADOS)
+IF @COM_D1 = 1
+BEGIN
+    WITH modulo AS (
+        SELECT m.definition
+        FROM PBS_PROMOFARMA_DADOS.sys.sql_modules AS m
+        JOIN PBS_PROMOFARMA_DADOS.sys.objects AS o ON o.object_id = m.object_id
+        JOIN PBS_PROMOFARMA_DADOS.sys.schemas AS sc ON sc.schema_id = o.schema_id
+        WHERE sc.name = N'dbo'
+          AND o.name = N'GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS'
+    )
+    SELECT @def_proc = definition FROM modulo;
+
+    IF @def_proc IS NULL OR CHARINDEX(N'E.PRECO_VENDA = CAST(A.PRECO_VENDA', @def_proc) = 0
+    BEGIN
+        RAISERROR('@COM_D1 = 1, mas o D1 nao esta na procedure (rodar o 040 com @SO_MOSTRAR = 0 antes, ou usar @COM_D1 = 0). Nada foi alterado.', 16, 1);
+        RETURN;
+    END;
 END;
 
 -- a agenda 2367 precisa existir, ser a "execução diária" e estar ligada a este job
@@ -119,6 +172,7 @@ WITH agenda AS (
 SELECT 'ANTES' AS momento, schedule_id, name, enabled, freq_type, freq_interval,
        freq_subday_type, freq_subday_interval, active_start_time, active_end_time
 FROM agenda;
+PRINT 'SALVAR a grade "ANTES" acima: e a referencia do 099 se a agenda real for diferente da que ele recoloca.';
 
 /* ---------- mudança ---------- */
 BEGIN TRY

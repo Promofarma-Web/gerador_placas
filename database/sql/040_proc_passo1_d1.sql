@@ -5,7 +5,7 @@
 
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
      volta atrás : 099 (não desfaz o D1; para desfazer: 040_proc_passo1_d1_volta.sql)
 
    O QUE FAZ (spec 6.1)
@@ -14,7 +14,10 @@
      LEFT JOIN E (anti-join com E.REG_MASTER_ORIGEM IS NULL) termina em
          ... = CONVERT(DATE, B.VALIDADE_DE)
      Logo depois dessa âncora, o script soma
-         AND E.PRECO_VENDA = A.PRECO_VENDA /* 16/12/2026 D1: ... (spec 6.1) */
+         AND E.PRECO_VENDA = CAST(A.PRECO_VENDA AS numeric(15,2)) /* 16/12/2026 D1: ... (spec 6.1) */
+     O CAST deixa o preço de A no tipo da coluna de destino
+     (REGISTROS_PROMOCOES_AGRUPAMENTO_ETIQUETAS.PRECO_VENDA é numeric(15,2));
+     o primeiro bloco abaixo mostra o tipo de PRODUTOS_PARAMETROS_EMPRESAS.PRECO_VENDA.
      Assim uma nova troca de preço do mesmo produto/encarte/loja/dia gera uma
      nova linha (e um novo lote), em vez de ser bloqueada pela primeira.
 
@@ -22,7 +25,10 @@
      O ALTER é montado a partir de OBJECT_DEFINITION da procedure atual:
        - a âncora 'CONVERT(DATE, B.VALIDADE_DE)' precisa aparecer EXATAMENTE uma
          vez (os blocos comentados usam B.MOVIMENTO/B.DATA_ATUALIZACAO);
-       - se a definição já tiver 'E.PRECO_VENDA = A.PRECO_VENDA', para (já aplicado);
+       - a âncora precisa estar dentro do LEFT JOIN E: depois de
+         'LEFT JOIN REGISTROS_PROMOCOES_AGRUPAMENTO_ETIQUETAS E' e antes do
+         'E.REG_MASTER_ORIGEM IS NULL' seguinte; senão, para;
+       - se a definição já tiver 'E.PRECO_VENDA = CAST(A.PRECO_VENDA', para (já aplicado);
        - o primeiro 'CREATE PROCEDURE' vira 'ALTER PROCEDURE' (permissões ficam);
        - ANSI_NULLS e QUOTED_IDENTIFIER da procedure precisam estar ON (são os
          que este script usa no ALTER); se não estiverem, para.
@@ -40,9 +46,29 @@
      Rodar a procedure duas vezes seguidas sem troca de preço: a segunda não
      insere nada. Com troca de preço de um produto num encarte de teste:
      insere exatamente uma linha nova.
+
+   QUANDO RODAR
+     Primeiro passo da virada, só se o D1 for aprovado: uma vez com
+     @SO_MOSTRAR = 1 (conferir) e depois com @SO_MOSTRAR = 0 (aplicar).
    ============================================================================= */
 
 USE PBS_PROMOFARMA_DADOS;
+GO
+
+/* -----------------------------------------------------------------------------
+   Só leitura: tipo do PRECO_VENDA dos dois lados da comparação do D1
+   ----------------------------------------------------------------------------- */
+WITH colunas AS (
+    SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE, c.NUMERIC_PRECISION, c.NUMERIC_SCALE
+    FROM INFORMATION_SCHEMA.COLUMNS AS c
+    WHERE c.TABLE_SCHEMA = N'dbo'
+      AND c.TABLE_NAME IN (N'PRODUTOS_PARAMETROS_EMPRESAS', N'REGISTROS_PROMOCOES_AGRUPAMENTO_ETIQUETAS')
+      AND c.COLUMN_NAME = N'PRECO_VENDA'
+)
+SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE
+FROM colunas
+ORDER BY TABLE_NAME;
+PRINT 'Conferir na grade: PRECO_VENDA de PRODUTOS_PARAMETROS_EMPRESAS (lado A) e da tabela de agrupamento (lado E, numeric(15,2)).';
 GO
 SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;
@@ -54,9 +80,11 @@ DECLARE @SO_MOSTRAR bit = 1;   -- 1 = modo conferência (só mostra); 0 = aplica
 
 DECLARE @proc   nvarchar(300) = N'dbo.GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS';
 DECLARE @ancora nvarchar(100) = N'CONVERT(DATE, B.VALIDADE_DE)';
-DECLARE @ja     nvarchar(100) = N'E.PRECO_VENDA = A.PRECO_VENDA';
+DECLARE @ja     nvarchar(100) = N'E.PRECO_VENDA = CAST(A.PRECO_VENDA';
+DECLARE @join   nvarchar(100) = N'LEFT JOIN REGISTROS_PROMOCOES_AGRUPAMENTO_ETIQUETAS E';
+DECLARE @master nvarchar(100) = N'E.REG_MASTER_ORIGEM IS NULL';
 -- NCHAR(231) = "ç": o texto inserido fica igual mesmo se o SSMS abrir este arquivo com outra codificação
-DECLARE @texto  nvarchar(400) = N' AND E.PRECO_VENDA = A.PRECO_VENDA /* 16/12/2026 D1: segunda troca de pre'
+DECLARE @texto  nvarchar(400) = N' AND E.PRECO_VENDA = CAST(A.PRECO_VENDA AS numeric(15,2)) /* 16/12/2026 D1: segunda troca de pre'
                                 + NCHAR(231) + N'o da noite gera nova linha (spec 6.1) */';
 DECLARE @create nvarchar(50)  = N'CREATE PROCEDURE';
 DECLARE @alter  nvarchar(50)  = N'ALTER PROCEDURE';
@@ -66,6 +94,10 @@ DECLARE @novo nvarchar(max);
 DECLARE @ocorrencias int;
 DECLARE @pos int;
 DECLARE @pos_create int;
+DECLARE @pos_ancora int;
+DECLARE @pos_join int = 0;
+DECLARE @p int;
+DECLARE @pos_master int;
 DECLARE @ansi bit;
 DECLARE @quoted bit;
 
@@ -91,7 +123,7 @@ END;
 
 IF CHARINDEX(@ja, @def) > 0
 BEGIN
-    RAISERROR('A definicao ja contem "E.PRECO_VENDA = A.PRECO_VENDA": D1 ja aplicada. Nada foi alterado.', 16, 1);
+    RAISERROR('A definicao ja contem "E.PRECO_VENDA = CAST(A.PRECO_VENDA": D1 ja aplicada. Nada foi alterado.', 16, 1);
     RETURN;
 END;
 
@@ -104,7 +136,25 @@ BEGIN
     RETURN;
 END;
 
-SET @pos = CHARINDEX(@ancora, @def) + LEN(@ancora);   -- primeira posição depois da âncora
+SET @pos_ancora = CHARINDEX(@ancora, @def);
+
+-- a âncora precisa estar no LEFT JOIN E: último 'LEFT JOIN ... E' antes dela,
+-- e o primeiro 'E.REG_MASTER_ORIGEM IS NULL' depois desse JOIN vem depois da âncora
+SET @p = CHARINDEX(@join, @def);
+WHILE @p > 0 AND @p < @pos_ancora
+BEGIN
+    SET @pos_join = @p;
+    SET @p = CHARINDEX(@join, @def, @p + 1);
+END;
+SET @pos_master = CASE WHEN @pos_join > 0 THEN CHARINDEX(@master, @def, @pos_join) ELSE 0 END;
+
+IF @pos_join = 0 OR @pos_master <= @pos_ancora
+BEGIN
+    RAISERROR('A ancora nao esta entre "LEFT JOIN REGISTROS_PROMOCOES_AGRUPAMENTO_ETIQUETAS E" e o "E.REG_MASTER_ORIGEM IS NULL" seguinte (espacos/quebras diferentes?). Nada foi alterado: mandar o trecho.', 16, 1);
+    RETURN;
+END;
+
+SET @pos = @pos_ancora + LEN(@ancora);   -- primeira posição depois da âncora
 SET @novo = STUFF(@def, @pos, 0, @texto);
 
 SET @pos_create = CHARINDEX(@create, @novo);
@@ -148,31 +198,21 @@ GO
 
 /* -----------------------------------------------------------------------------
    DEPOIS — validação
-   1) situação do D1 na definição atual e data da última alteração
-      (esperado depois de aplicar: d1 = 'APLICADA', ancora = 1, modify_date de agora);
-   2) a procedure compila e resolve as dependências: a consulta de
-      referências abaixo dá erro se algum objeto citado não existir.
+   Situação do D1 no texto gravado em sys.sql_modules e data da última
+   alteração. Esperado depois de aplicar: d1 = 'APLICADA', ancora = 1,
+   modify_date de agora (o ALTER só grava se a procedure compilar).
    ----------------------------------------------------------------------------- */
 WITH modulo AS (
-    SELECT o.name, o.modify_date,
-           OBJECT_DEFINITION(o.object_id) AS def
+    SELECT o.name, o.modify_date, m.definition AS def
     FROM sys.objects AS o
+    JOIN sys.sql_modules AS m ON m.object_id = o.object_id
     WHERE o.object_id = OBJECT_ID(N'dbo.GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS')
 )
 SELECT name,
        modify_date,
-       CASE WHEN CHARINDEX(N'E.PRECO_VENDA = A.PRECO_VENDA', def) > 0 THEN 'APLICADA' ELSE 'AUSENTE' END AS d1,
+       CASE WHEN CHARINDEX(N'E.PRECO_VENDA = CAST(A.PRECO_VENDA', def) > 0 THEN 'APLICADA' ELSE 'AUSENTE' END AS d1,
        (DATALENGTH(def) - DATALENGTH(REPLACE(def, N'CONVERT(DATE, B.VALIDADE_DE)', N''))) / DATALENGTH(N'CONVERT(DATE, B.VALIDADE_DE)') AS ancora,
        LEN(def) AS tamanho
 FROM modulo;
 
-WITH referencias AS (
-    SELECT r.referenced_schema_name, r.referenced_entity_name, r.referenced_minor_name
-    FROM sys.dm_sql_referenced_entities(N'dbo.GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS', N'OBJECT') AS r
-    WHERE r.referenced_entity_name = N'REGISTROS_PROMOCOES_AGRUPAMENTO_ETIQUETAS'
-      AND r.referenced_minor_name = N'PRECO_VENDA'
-)
-SELECT referenced_schema_name, referenced_entity_name, referenced_minor_name
-FROM referencias;
--- Esperado: uma linha (a coluna PRECO_VENDA da tabela de agrupamento é referenciada) e nenhum erro.
 GO

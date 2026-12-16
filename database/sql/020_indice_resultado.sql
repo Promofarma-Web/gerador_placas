@@ -3,8 +3,8 @@
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
-     volta atrás : 099
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+     volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
 
    O QUE FAZ
      Cria IX_EPR_CRIADO_EM em PBS_PROMOFARMA_DADOS.dbo.ETIQUETA_PLACAS_RESULTADO

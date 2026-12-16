@@ -5,24 +5,24 @@
 
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
      volta atrás : 099 (que NÃO desfaz o D1, spec 11.4: o D1 é inofensivo para o
                    fluxo antigo). Este script é a volta do D1, à parte.
 
    O QUE FAZ
      Tira da procedure GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS
      exatamente o trecho que o 040 inseriu:
-         " AND E.PRECO_VENDA = A.PRECO_VENDA /* 16/12/2026 D1: ... (spec 6.1) */"
+         " AND E.PRECO_VENDA = CAST(A.PRECO_VENDA AS numeric(15,2)) /* 16/12/2026 D1: ... (spec 6.1) */"
      e reaplica a definição com ALTER PROCEDURE (montado de OBJECT_DEFINITION,
      sem redigitar a procedure). O resto da definição fica idêntico.
 
    CONFERÊNCIAS (qualquer uma que falhe → RAISERROR e nada muda)
      - o trecho inserido aparece exatamente uma vez. Se o comentário tiver
        chegado com acentuação diferente, aceita o trecho que começa em
-       " AND E.PRECO_VENDA = A.PRECO_VENDA /* 16/12/2026 D1:" e vai até o
+       " AND E.PRECO_VENDA = CAST(A.PRECO_VENDA AS numeric(15,2)) /* 16/12/2026 D1:" e vai até o
        "*/" seguinte, também só se aparecer uma vez;
      - depois da remoção, a âncora 'CONVERT(DATE, B.VALIDADE_DE)' aparece uma
-       vez e 'E.PRECO_VENDA = A.PRECO_VENDA' não aparece mais;
+       vez e 'E.PRECO_VENDA = CAST(A.PRECO_VENDA' não aparece mais;
      - o primeiro 'CREATE PROCEDURE' vira 'ALTER PROCEDURE';
      - ANSI_NULLS e QUOTED_IDENTIFIER da procedure estão ON.
 
@@ -32,8 +32,8 @@
 
    QUANDO RODAR
      Só se o D1 precisar sair (ex.: o Marcos não confirmar a premissa da spec
-     6.1). Se o D1 sair, a agenda volta a começar às 07:00: rodar o 031 com
-     @COM_D1 = 0 (ou o 099, que recoloca a agenda antiga).
+     6.1). ANTES de tirar o D1, a agenda precisa voltar a começar às 07:00:
+     rodar o 031 com @COM_D1 = 0 (ou o 099, que recoloca a agenda antiga).
    ============================================================================= */
 
 USE PBS_PROMOFARMA_DADOS;
@@ -48,11 +48,11 @@ DECLARE @SO_MOSTRAR bit = 1;   -- 1 = modo conferência (só mostra); 0 = aplica
 
 DECLARE @proc     nvarchar(300) = N'dbo.GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS';
 DECLARE @ancora   nvarchar(100) = N'CONVERT(DATE, B.VALIDADE_DE)';
-DECLARE @ja       nvarchar(100) = N'E.PRECO_VENDA = A.PRECO_VENDA';
+DECLARE @ja       nvarchar(100) = N'E.PRECO_VENDA = CAST(A.PRECO_VENDA';
 -- o mesmo texto do 040 (NCHAR(231) = "ç")
-DECLARE @texto    nvarchar(400) = N' AND E.PRECO_VENDA = A.PRECO_VENDA /* 16/12/2026 D1: segunda troca de pre'
+DECLARE @texto    nvarchar(400) = N' AND E.PRECO_VENDA = CAST(A.PRECO_VENDA AS numeric(15,2)) /* 16/12/2026 D1: segunda troca de pre'
                                   + NCHAR(231) + N'o da noite gera nova linha (spec 6.1) */';
-DECLARE @prefixo  nvarchar(100) = N' AND E.PRECO_VENDA = A.PRECO_VENDA /* 16/12/2026 D1:';
+DECLARE @prefixo  nvarchar(100) = N' AND E.PRECO_VENDA = CAST(A.PRECO_VENDA AS numeric(15,2)) /* 16/12/2026 D1:';
 DECLARE @create   nvarchar(50)  = N'CREATE PROCEDURE';
 DECLARE @alter    nvarchar(50)  = N'ALTER PROCEDURE';
 
@@ -122,7 +122,7 @@ SET @novo = STUFF(@def, @pos, @tam, N'');
 
 IF CHARINDEX(@ja, @novo) > 0
 BEGIN
-    RAISERROR('Depois da remocao ainda ha "E.PRECO_VENDA = A.PRECO_VENDA" na definicao. Nada foi alterado: conferir a mao.', 16, 1);
+    RAISERROR('Depois da remocao ainda ha "E.PRECO_VENDA = CAST(A.PRECO_VENDA" na definicao. Nada foi alterado: conferir a mao.', 16, 1);
     RETURN;
 END;
 
@@ -169,28 +169,21 @@ GO
 
 /* -----------------------------------------------------------------------------
    DEPOIS — validação
-   Esperado depois de aplicar: d1 = 'AUSENTE', ancora = 1, modify_date de agora,
-   e a consulta de referências sem erro (a procedure compila).
+   Texto gravado em sys.sql_modules e data da última alteração. Esperado
+   depois de aplicar: d1 = 'AUSENTE', ancora = 1, modify_date de agora (o
+   ALTER só grava se a procedure compilar).
    ----------------------------------------------------------------------------- */
 WITH modulo AS (
-    SELECT o.name, o.modify_date,
-           OBJECT_DEFINITION(o.object_id) AS def
+    SELECT o.name, o.modify_date, m.definition AS def
     FROM sys.objects AS o
+    JOIN sys.sql_modules AS m ON m.object_id = o.object_id
     WHERE o.object_id = OBJECT_ID(N'dbo.GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS')
 )
 SELECT name,
        modify_date,
-       CASE WHEN CHARINDEX(N'E.PRECO_VENDA = A.PRECO_VENDA', def) > 0 THEN 'APLICADA' ELSE 'AUSENTE' END AS d1,
+       CASE WHEN CHARINDEX(N'E.PRECO_VENDA = CAST(A.PRECO_VENDA', def) > 0 THEN 'APLICADA' ELSE 'AUSENTE' END AS d1,
        (DATALENGTH(def) - DATALENGTH(REPLACE(def, N'CONVERT(DATE, B.VALIDADE_DE)', N''))) / DATALENGTH(N'CONVERT(DATE, B.VALIDADE_DE)') AS ancora,
        LEN(def) AS tamanho
 FROM modulo;
 
-WITH referencias AS (
-    SELECT r.referenced_schema_name, r.referenced_entity_name, r.referenced_minor_name
-    FROM sys.dm_sql_referenced_entities(N'dbo.GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS', N'OBJECT') AS r
-    WHERE r.referenced_entity_name = N'REGISTROS_PROMOCOES_AGRUPAMENTO_ETIQUETAS'
-      AND r.referenced_minor_name = N'PRECO_VENDA'
-)
-SELECT referenced_schema_name, referenced_entity_name, referenced_minor_name
-FROM referencias;
 GO

@@ -3,8 +3,8 @@
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
-     volta atrás : 099
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+     volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
      Este 090 não muda nada: pode rodar a qualquer hora, em qualquer fase.
 
    O QUE MOSTRA (cada bloco é independente: selecionar e F5)
@@ -28,6 +28,13 @@
      A fila consolida (só a última gôndola de cada produto sai), então "linhas
      da fila" conta as linhas dos lotes antes da consolidação, e
      "gondola_substituida" mostra os lotes descartados por substituição.
+     O lado da fila usa os mesmos filtros do passo "Registro controle diario"
+     (ID_TEMPLATE e loja não nulos, sem PRODUTOS_PV, gôndola ou promoção
+     vigente hoje). Diferença que fica: o timer só pega linhas com CRIADO_EM
+     de hoje (filtro do Marcos de 16/12), e a fila também solta hoje lotes
+     criados ontem (ex.: promoção que começa hoje). A coluna
+     "linhas_fila_criadas_ontem" mostra quantas são; elas entram em
+     "so_na_fila" sem ser erro.
      Diferença grande em "so_no_timer" = item que o timer soltou e a fila não
      pegou: me mandar a loja.
    ============================================================================= */
@@ -176,6 +183,8 @@ GO
 DECLARE @inicio_hoje  datetime2(3) = CAST(CAST(SYSDATETIME() AS date) AS datetime2(3));
 -- CRIADO_EM é datetime: variável datetime para o seek em IX_EPR_CRIADO_EM sem conversão
 DECLARE @inicio_ontem datetime     = DATEADD(day, -1, CAST(CAST(GETDATE() AS date) AS datetime));
+DECLARE @inicio_hoje_erp datetime  = CAST(CAST(GETDATE() AS date) AS datetime);
+DECLARE @hoje date                 = CAST(GETDATE() AS date);
 
 WITH notificacoes_hoje AS (
     SELECT n.NOTIFICACAO_ID
@@ -191,6 +200,7 @@ lotes_sombra AS (
 ),
 resultado AS (
     SELECT r.ID, r.IMPRESSAO_ETIQUETA_PLACA, CAST(r.loja AS int) AS LOJA, r.PRODUTO,
+           CASE WHEN r.CRIADO_EM < @inicio_hoje_erp THEN 1 ELSE 0 END AS criada_ontem,
            CASE r.PROCFIT_TIPO
                WHEN 'ETIQUETAS_GONDULA' THEN 'GONDOLA'
                WHEN 'PROMOCLUBE'        THEN 'PROMOCLUBE'
@@ -201,14 +211,17 @@ resultado AS (
       AND r.loja IS NOT NULL
       AND r.PROCFIT_TIPO <> 'PRODUTOS_PV'
       AND r.ID_TEMPLATE IS NOT NULL
+      -- como o passo de controle: gôndola, ou promoção vigente hoje (DATA_INICIAL/DATA_FINAL são date)
+      AND (   r.PROCFIT_TIPO = 'ETIQUETAS_GONDULA'
+           OR (r.DATA_INICIAL <= @hoje AND r.DATA_FINAL >= @hoje))
 ),
 fila_ids AS (
-    SELECT r.ID, r.LOJA, r.PRODUTO
+    SELECT r.ID, r.LOJA, r.PRODUTO, r.criada_ontem
     FROM resultado AS r
     JOIN lotes_sombra AS ls
       ON ls.LOTE_ERP = r.IMPRESSAO_ETIQUETA_PLACA
      AND ls.LOJA     = r.LOJA
-     AND ls.ORIGEM   = r.ORIGEM
+     AND ls.ORIGEM COLLATE DATABASE_DEFAULT = r.ORIGEM COLLATE DATABASE_DEFAULT
     WHERE ls.STATUS = 'LIBERADO'
 ),
 substituidos AS (
@@ -223,7 +236,8 @@ timer_ids AS (
     WHERE c.loja IS NOT NULL
 ),
 fila_por_loja AS (
-    SELECT LOJA, COUNT(1) AS linhas_fila, COUNT(DISTINCT PRODUTO) AS produtos_fila
+    SELECT LOJA, COUNT(1) AS linhas_fila, COUNT(DISTINCT PRODUTO) AS produtos_fila,
+           SUM(criada_ontem) AS linhas_fila_criadas_ontem
     FROM fila_ids
     GROUP BY LOJA
 ),
@@ -254,6 +268,7 @@ lojas AS (
 SELECT lj.LOJA,
        ISNULL(fp.linhas_fila, 0)          AS linhas_fila,
        ISNULL(tp.linhas_timer, 0)         AS linhas_timer,
+       ISNULL(fp.linhas_fila_criadas_ontem, 0) AS linhas_fila_criadas_ontem,
        ISNULL(fp.produtos_fila, 0)        AS produtos_fila,
        ISNULL(tp.produtos_timer, 0)       AS produtos_timer,
        ISNULL(st.so_no_timer, 0)          AS so_no_timer,

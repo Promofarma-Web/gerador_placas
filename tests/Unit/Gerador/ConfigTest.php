@@ -68,6 +68,23 @@ class ConfigTest extends TestCase
         $this->assertSame($esperado, $config['notificar_lojas']);
     }
 
+    public function test_failed_jobs_e_batches_usam_a_conexao_da_fila(): void
+    {
+        $repo = Env::getRepository();
+        $antes = $repo->get('DB_QUEUE_CONNECTION');
+        $repo->set('DB_QUEUE_CONNECTION', 'sqlsrv_secondary');
+
+        try {
+            $config = require base_path('config/queue.php');
+        } finally {
+            $antes === null ? $repo->clear('DB_QUEUE_CONNECTION') : $repo->set('DB_QUEUE_CONNECTION', $antes);
+        }
+
+        $this->assertSame('sqlsrv_secondary', $config['connections']['database']['connection']);
+        $this->assertSame('sqlsrv_secondary', $config['failed']['database']);
+        $this->assertSame('sqlsrv_secondary', $config['batching']['database']);
+    }
+
     public function test_modo_atual_le_a_configuracao(): void
     {
         config(['gerador.modo' => 'producao']);

@@ -3,8 +3,8 @@
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
-     volta atrás : 099
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+     volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
 
    ANTES DESTE SCRIPT (fora do banco, nesta ordem)
      1. GERADOR_MODO=sombra no app e parar os workers da fila;
@@ -13,7 +13,10 @@
    O QUE FAZ (job "PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS")
      1. Agenda 2367 "execução diária" exatamente como era: diário
         (freq_type 4), a cada 30 min (freq_subday_type 4, intervalo 30), das
-        07:00:00 às 23:59:59.
+        07:00:00 às 23:59:59. A fonte da verdade é a saída "ANTES" que o 031
+        mostrou (e que foi salva) na virada: se ela for diferente destes
+        valores, ajustar os parâmetros do sp_update_schedule abaixo antes de
+        rodar.
      2. Passo "Exec Procedure Placas": volta a "vai para o próximo" (desfaz o
         desvio do 031; o antigo passo 2, sem efeito, volta a ser executado).
      3. Passo "Publicar lotes do gerador": desvios de volta a "vai para o
@@ -27,11 +30,13 @@
    O QUE NÃO FAZ
      - NÃO desfaz o D1 (spec 11.4: é inofensivo para o fluxo antigo). Se for
        preciso: 040_proc_passo1_d1_volta.sql.
-     - NÃO apaga nada. As tabelas novas ficam, sem uso. Os DROP estão no fim,
-       COMENTADOS — só com ok do Lucas.
+     - NÃO apaga nada. As tabelas novas ficam, sem uso. Remoções
+       definitivas (tirar o passo publicar, tabelas novas, índice do 020)
+       ficam no 099b_remocoes_SO_COM_OK.sql — só com ok do Lucas.
 
    QUANDO RODAR
      Só se a virada precisar ser desfeita. Leva segundos.
+     Não roda com o job em execução: esperar o ciclo terminar.
    ============================================================================= */
 
 USE msdb;
@@ -48,6 +53,7 @@ DECLARE @qtd         int;
 DECLARE @id_passo1   int;
 DECLARE @id_publica  int;
 DECLARE @cmd         nvarchar(max);
+DECLARE @rodando     int;
 DECLARE @marca_prod  nvarchar(100) = N'@MODO varchar(10) = ''PRODUCAO''';
 DECLARE @marca_somb  nvarchar(100) = N'@MODO varchar(10) = ''SOMBRA''';
 
@@ -62,6 +68,28 @@ SELECT @job_id = job_id FROM job;
 IF @job_id IS NULL
 BEGIN
     RAISERROR('Job nao encontrado pelo nome. Nada foi alterado.', 16, 1);
+    RETURN;
+END;
+
+-- job em execução agora? (última sessão do Agent, início sem fim)
+WITH sessao AS (
+    SELECT TOP (1) ss.session_id
+    FROM dbo.syssessions AS ss
+    ORDER BY ss.agent_start_date DESC
+),
+ativa AS (
+    SELECT a.job_id
+    FROM dbo.sysjobactivity AS a
+    JOIN sessao AS se ON se.session_id = a.session_id
+    WHERE a.job_id = @job_id
+      AND a.start_execution_date IS NOT NULL
+      AND a.stop_execution_date IS NULL
+)
+SELECT @rodando = COUNT(1) FROM ativa;
+
+IF @rodando > 0
+BEGIN
+    RAISERROR('O job esta rodando agora. Esperar o ciclo terminar e rodar este script de novo. Nada foi alterado.', 16, 1);
     RETURN;
 END;
 
@@ -218,52 +246,3 @@ FROM job AS j
 JOIN passos AS p ON p.job_id = j.job_id
 ORDER BY p.step_id;
 GO
-
-/* =============================================================================
-   REMOÇÕES DEFINITIVAS — COMENTADAS. SÓ COM OK DO LUCAS.
-   -----------------------------------------------------------------------------
-   Nada abaixo roda sozinho. Cada bloco apaga algo sem volta (dados das tabelas
-   novas, histórico de lotes e notificações). Spec 11.4: na volta atrás as
-   tabelas novas FICAM, sem uso. Só descomentar depois de um "pode" explícito
-   do Lucas, e depois de conferir as contagens (bloco de validação do 010).
-   ============================================================================= */
-
-/* -- (a) tirar o passo publicar do job (o 099 acima já o deixa inofensivo, em SOMBRA)
-USE msdb;
-GO
-EXEC dbo.sp_delete_jobstep
-    @job_name = N'PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS',
-    @step_id  = 4;   -- CONFERIR antes, pelo nome, que o step 4 é "Publicar lotes do gerador"
-GO
-*/
-
-/* -- (b) tabelas novas da fila — SÓ COM OK DO LUCAS (ordem por causa das FKs)
-USE PROMOFARMA_API;
-GO
-DROP TABLE IF EXISTS dbo.GERADOR_LOTE_REQUISICOES;
-DROP TABLE IF EXISTS dbo.GERADOR_LOTES;
-DROP TABLE IF EXISTS dbo.GERADOR_NOTIFICACOES;
-DROP TABLE IF EXISTS dbo.GERADOR_CICLOS;
-DROP TABLE IF EXISTS dbo.GERADOR_GONDOLA_VIGENTE;
-DROP TABLE IF EXISTS dbo.GERADOR_LOJAS;
-GO
-*/
-
-/* -- (c) tabelas da fila/cache do Laravel — SÓ COM OK DO LUCAS
-   Conferir antes se nenhuma outra aplicação usa estas tabelas em PROMOFARMA_API.
-USE PROMOFARMA_API;
-GO
-DROP TABLE IF EXISTS dbo.jobs;
-DROP TABLE IF EXISTS dbo.job_batches;
-DROP TABLE IF EXISTS dbo.failed_jobs;
-DROP TABLE IF EXISTS dbo.cache;
-DROP TABLE IF EXISTS dbo.cache_locks;
-GO
-*/
-
-/* -- (d) índice de apoio do 020 — SÓ COM OK DO LUCAS (não atrapalha o fluxo antigo)
-USE PBS_PROMOFARMA_DADOS;
-GO
-DROP INDEX IF EXISTS IX_EPR_CRIADO_EM ON dbo.ETIQUETA_PLACAS_RESULTADO;
-GO
-*/

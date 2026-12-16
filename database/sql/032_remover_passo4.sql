@@ -3,8 +3,8 @@
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
-     volta atrás : 099
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+     volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
 
    O QUE FAZ (spec 6.3 e 11.3)
      O antigo passo 4 "Registro controle diario" (hoje o step 5, depois do
@@ -22,8 +22,11 @@
      Os passos são achados pelo NOME; se não forem encontrados, nada muda.
 
    QUANDO RODAR
-     Primeiro script da virada, com o timer antigo já desligado
-     (systemctl disable --now gerador-placas-recover.timer).
+     Na virada, depois do 040 (se D1) e antes do 030 (PRODUCAO), com o timer
+     antigo já desligado (systemctl disable --now gerador-placas-recover.timer).
+     Anotar o horário em que a última execução do timer terminou: é o @CORTE
+     do 030 (comando no cabeçalho do 030).
+     Não roda com o job em execução: esperar o ciclo terminar.
    ============================================================================= */
 
 USE msdb;
@@ -38,6 +41,7 @@ DECLARE @job_id      uniqueidentifier;
 DECLARE @qtd         int;
 DECLARE @id_publica  int;
 DECLARE @id_controle int;
+DECLARE @rodando     int;
 
 WITH job AS (
     SELECT j.job_id
@@ -49,6 +53,28 @@ SELECT @job_id = job_id FROM job;
 IF @job_id IS NULL
 BEGIN
     RAISERROR('Job nao encontrado pelo nome. Nada foi alterado.', 16, 1);
+    RETURN;
+END;
+
+-- job em execução agora? (última sessão do Agent, início sem fim)
+WITH sessao AS (
+    SELECT TOP (1) ss.session_id
+    FROM dbo.syssessions AS ss
+    ORDER BY ss.agent_start_date DESC
+),
+ativa AS (
+    SELECT a.job_id
+    FROM dbo.sysjobactivity AS a
+    JOIN sessao AS se ON se.session_id = a.session_id
+    WHERE a.job_id = @job_id
+      AND a.start_execution_date IS NOT NULL
+      AND a.stop_execution_date IS NULL
+)
+SELECT @rodando = COUNT(1) FROM ativa;
+
+IF @rodando > 0
+BEGIN
+    RAISERROR('O job esta rodando agora. Esperar o ciclo terminar e rodar este script de novo. Nada foi alterado.', 16, 1);
     RETURN;
 END;
 

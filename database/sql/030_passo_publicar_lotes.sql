@@ -3,8 +3,8 @@
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
-     volta atrás : 099
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+     volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
 
    O QUE FAZ (spec 6.2)
      Coloca no job "PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS"
@@ -33,16 +33,28 @@
      isso; o 099 (volta atrás) desfaz.
 
    PARÂMETROS (topo do script)
-     @MODO  'SOMBRA' na fase sombra; 'PRODUCAO' na virada (último passo dela).
+     @MODO  'SOMBRA' na fase sombra; 'PRODUCAO' na virada (depois do 032).
      @CORTE os lotes com CRIADO_EM anterior ao corte NÃO são publicados.
-            NULL (padrão) = automático:
-              - passo novo, ou troca de modo (SOMBRA → PRODUCAO): agora;
+            Formato ISO, sem ambiguidade com o login em português:
+            '2026-12-17T21:30:00'.
+            NA VIRADA (@MODO = 'PRODUCAO' com o passo ainda em SOMBRA, ou sem
+            passo) o @CORTE é OBRIGATÓRIO: o script para se estiver NULL.
+            Use o horário em que TERMINOU a última execução do timer antigo
+            (o que o timer não pegou até ali é da fila; spec 11.3). Com
+            "agora", os lotes nascidos entre a última execução do timer e a
+            hora do 030 ficariam sem dono. Para ver o horário, no servidor:
+                systemctl show gerador-placas-recover.service -p ExecMainExitTimestamp
+                journalctl -u gerador-placas-recover.service -n 30 --no-pager -o short-iso
+            NULL nos outros casos = automático:
+              - passo novo em SOMBRA, ou volta para SOMBRA: agora;
               - rodando de novo com o MESMO modo: mantém o corte que já está
                 no passo (não perde lote nascido entre o último ciclo e agora).
-            Na virada, isso garante a spec 11.3: só lotes nascidos a partir da
-            virada entram em PRODUCAO; o acúmulo anterior não é migrado.
-            Para forçar um horário: '2026-12-17T21:30:00' (formato ISO, sem
-            ambiguidade com o login em português).
+
+   TRAVAS
+     - @MODO = 'PRODUCAO' só roda depois do 032 (publicar com
+       on_success_action = 1); senão o "Registro controle diario" ainda
+       alimentaria o timer junto com a fila.
+     - Não roda com o job em execução: esperar o ciclo terminar.
 
    IDEMPOTENTE
      Se o passo (pelo nome) já existe, só o COMANDO é atualizado (modo e
@@ -56,7 +68,8 @@
 
    QUANDO RODAR
      Fase sombra: depois do 010, 011 e 020, com @MODO = 'SOMBRA'.
-     Virada: por último, com @MODO = 'PRODUCAO'.
+     Virada: depois do 040 (se D1) e do 032, antes do 031, com
+     @MODO = 'PRODUCAO' e @CORTE preenchido.
    ============================================================================= */
 
 USE msdb;
@@ -66,7 +79,7 @@ SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
 DECLARE @MODO  varchar(10) = 'SOMBRA';   -- 'SOMBRA' | 'PRODUCAO'
-DECLARE @CORTE datetime    = NULL;       -- NULL = automático (ver cabeçalho)
+DECLARE @CORTE datetime    = NULL;       -- obrigatório na virada (ver cabeçalho); ex.: '2026-12-17T21:30:00'
 
 DECLARE @JOB        sysname = N'PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS';
 DECLARE @PASSO      sysname = N'Publicar lotes do gerador';
@@ -78,6 +91,8 @@ DECLARE @cmd_atual  nvarchar(max);
 DECLARE @modo_atual varchar(10);
 DECLARE @pos        int;
 DECLARE @cmd        nvarchar(max);
+DECLARE @rodando    int;
+DECLARE @sucesso_publica tinyint;
 
 /* ---------- conferências (abortam sem mudar nada) ---------- */
 IF @MODO NOT IN ('SOMBRA', 'PRODUCAO')
@@ -99,6 +114,28 @@ BEGIN
     RETURN;
 END;
 
+-- job em execução agora? (última sessão do Agent, início sem fim)
+WITH sessao AS (
+    SELECT TOP (1) ss.session_id
+    FROM dbo.syssessions AS ss
+    ORDER BY ss.agent_start_date DESC
+),
+ativa AS (
+    SELECT a.job_id
+    FROM dbo.sysjobactivity AS a
+    JOIN sessao AS se ON se.session_id = a.session_id
+    WHERE a.job_id = @job_id
+      AND a.start_execution_date IS NOT NULL
+      AND a.stop_execution_date IS NULL
+)
+SELECT @rodando = COUNT(1) FROM ativa;
+
+IF @rodando > 0
+BEGIN
+    RAISERROR('O job esta rodando agora. Esperar o ciclo terminar e rodar este script de novo. Nada foi alterado.', 16, 1);
+    RETURN;
+END;
+
 -- "Criação da tabela resultado": busca com % no lugar das letras acentuadas
 -- (o arquivo pode ser aberto no SSMS com outra codificação).
 WITH passo AS (
@@ -116,16 +153,25 @@ BEGIN
 END;
 
 WITH passo AS (
-    SELECT s.step_id, s.command
+    SELECT s.step_id, s.command, s.on_success_action
     FROM dbo.sysjobsteps AS s
     WHERE s.job_id = @job_id
       AND s.step_name = @PASSO
 )
-SELECT @qtd = COUNT(1), @id_publica = MAX(step_id), @cmd_atual = MAX(command) FROM passo;
+SELECT @qtd = COUNT(1), @id_publica = MAX(step_id), @cmd_atual = MAX(command),
+       @sucesso_publica = MAX(on_success_action)
+FROM passo;
 
 IF @qtd > 1
 BEGIN
     RAISERROR('Mais de um passo "Publicar lotes do gerador" no job. Nada foi alterado: conferir a mao.', 16, 1);
+    RETURN;
+END;
+
+-- PRODUCAO só depois do 032: o publicar precisa encerrar o job (on_success_action = 1)
+IF @MODO = 'PRODUCAO' AND (@id_publica IS NULL OR @sucesso_publica <> 1)
+BEGIN
+    RAISERROR('@MODO = PRODUCAO exige o 032 aplicado antes (publicar com on_success_action = 1). Nada foi alterado.', 16, 1);
     RETURN;
 END;
 
@@ -136,6 +182,13 @@ BEGIN
         WHEN CHARINDEX(N'@MODO varchar(10) = ''PRODUCAO''', @cmd_atual) > 0 THEN 'PRODUCAO'
         WHEN CHARINDEX(N'@MODO varchar(10) = ''SOMBRA''',   @cmd_atual) > 0 THEN 'SOMBRA'
     END;
+END;
+
+-- virada: corte explícito obrigatório (fim da última execução do timer)
+IF @MODO = 'PRODUCAO' AND ISNULL(@modo_atual, 'SOMBRA') = 'SOMBRA' AND @CORTE IS NULL
+BEGIN
+    RAISERROR('Virada para PRODUCAO: preencher @CORTE com o horario em que terminou a ultima execucao do timer (ver cabecalho). Nada foi alterado.', 16, 1);
+    RETURN;
 END;
 
 IF @CORTE IS NULL AND @modo_atual = @MODO
@@ -161,6 +214,7 @@ SET @cmd = N'/* Passo "Publicar lotes do gerador" (spec 6.2).
    Gerado por database/sql/030_passo_publicar_lotes.sql: nao editar aqui, rodar o 030 de novo. */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
+SET LOCK_TIMEOUT 60000;   -- 60 s: nao fica preso atras de uma liberacao longa
 
 DECLARE @MODO varchar(10) = ''{{MODO}}'';
 DECLARE @corte datetime = ''{{CORTE}}'';
@@ -173,11 +227,11 @@ DECLARE @publicados int;
 CREATE TABLE #novos (
     LOTE_ERP numeric(15, 0) NOT NULL,
     LOJA     int            NOT NULL,
-    ORIGEM   varchar(20)    NOT NULL,
+    ORIGEM   varchar(20)    COLLATE DATABASE_DEFAULT NOT NULL,
     PRIMARY KEY (LOTE_ERP, LOJA, ORIGEM)
 );
 
-/* 1. leitura do ERP, fora da transação */
+/* 1. leitura do ERP, fora da transacao */
 WITH recentes AS (
     SELECT r.IMPRESSAO_ETIQUETA_PLACA, r.loja, r.PROCFIT_TIPO
     FROM dbo.ETIQUETA_PLACAS_RESULTADO AS r
@@ -208,12 +262,12 @@ WHERE NOT EXISTS (
     FROM PROMOFARMA_API.dbo.GERADOR_LOTES AS g
     WHERE g.LOTE_ERP = d.LOTE_ERP
       AND g.LOJA     = d.LOJA
-      AND g.ORIGEM   = d.ORIGEM
-      AND g.MODO     = @MODO
+      AND g.ORIGEM COLLATE DATABASE_DEFAULT = d.ORIGEM COLLATE DATABASE_DEFAULT
+      AND g.MODO   COLLATE DATABASE_DEFAULT = @MODO  COLLATE DATABASE_DEFAULT
 )
 OPTION (RECOMPILE);
 
-/* 2. ciclo + lotes, numa transação só */
+/* 2. ciclo + lotes, numa transacao so */
 BEGIN TRANSACTION;
 
 INSERT INTO PROMOFARMA_API.dbo.GERADOR_CICLOS (INICIO, FIM, LOTES_PUBLICADOS)
@@ -233,8 +287,8 @@ WHERE NOT EXISTS (
     FROM PROMOFARMA_API.dbo.GERADOR_LOTES AS g
     WHERE g.LOTE_ERP = n.LOTE_ERP
       AND g.LOJA     = n.LOJA
-      AND g.ORIGEM   = n.ORIGEM
-      AND g.MODO     = @MODO
+      AND g.ORIGEM COLLATE DATABASE_DEFAULT = n.ORIGEM COLLATE DATABASE_DEFAULT
+      AND g.MODO   COLLATE DATABASE_DEFAULT = @MODO  COLLATE DATABASE_DEFAULT
 );
 SET @publicados = @@ROWCOUNT;
 

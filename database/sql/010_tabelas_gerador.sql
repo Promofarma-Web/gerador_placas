@@ -3,8 +3,8 @@
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
-     virada      : 032 → 031 → 040 (só se D1) → 030 (@MODO = 'PRODUCAO')
-     volta atrás : 099
+     virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+     volta atrás : 099 (remoções definitivas: 099b, só com ok do Lucas)
 
    O QUE FAZ
      Cria em PROMOFARMA_API, só se ainda não existirem:
@@ -342,4 +342,17 @@ FROM indices
 ORDER BY tabela, indice;
 -- Esperado em GERADOR_LOTES: PK_GERADOR_LOTES, UQ_GERADOR_LOTES_CHAVE (unique),
 -- IX_GERADOR_LOTES_STATUS_LOJA, IX_GERADOR_LOTES_PUBLICADO_EM, IX_GERADOR_LOTES_NOTIFICACAO.
+
+-- Collation dos bancos envolvidos (o passo publicar compara texto entre
+-- PBS_PROMOFARMA_DADOS, tempdb e PROMOFARMA_API; os scripts usam
+-- COLLATE DATABASE_DEFAULT nos dois lados, mas é bom saber se diferem).
+WITH bancos AS (
+    SELECT d.name, d.collation_name
+    FROM sys.databases AS d
+    WHERE d.name IN (N'PBS_PROMOFARMA_DADOS', N'PROMOFARMA_API', N'tempdb')
+)
+SELECT name, collation_name
+FROM bancos
+UNION ALL
+SELECT N'(servidor)', CAST(SERVERPROPERTY('Collation') AS nvarchar(128));
 GO

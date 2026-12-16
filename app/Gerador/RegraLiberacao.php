@@ -17,6 +17,12 @@ use Carbon\CarbonImmutable;
  */
 class RegraLiberacao
 {
+    /**
+     * Formato de $horaLoja: H:i[:s[.f]]. Quem chama aplica o padrão 07:00;
+     * H precisa ser anterior a janelaInicio, senão lança InvalidArgumentException.
+     * Os horários recebidos são convertidos para o fuso de $agora (referência
+     * também em tipo(), que por isso mantém $agora no contrato).
+     */
     public function __construct(private readonly string $janelaInicio)
     {
     }
@@ -32,6 +38,11 @@ class RegraLiberacao
         ?CarbonImmutable $fimPrimeiroCicloAposH,
         CarbonImmutable $agora,
     ): bool {
+        $tz = $agora->getTimezone();
+        $publicadoEm = $publicadoEm->setTimezone($tz);
+        $liberarAPartir = $liberarAPartir->setTimezone($tz);
+        $fimPrimeiroCicloAposH = $fimPrimeiroCicloAposH?->setTimezone($tz);
+
         if ($liberarAPartir->startOfDay()->gt($agora->startOfDay())) {
             return false;
         }
@@ -53,6 +64,7 @@ class RegraLiberacao
 
     public function tipo(CarbonImmutable $publicadoEm, string $horaLoja, CarbonImmutable $agora): NotificacaoTipo
     {
+        $publicadoEm = $publicadoEm->setTimezone($agora->getTimezone());
         [$inicio, $fim] = $this->janela($publicadoEm, $horaLoja);
 
         return $this->naJanela($publicadoEm, $inicio, $fim) ? NotificacaoTipo::MANHA : NotificacaoTipo::AVULSA;
@@ -61,13 +73,33 @@ class RegraLiberacao
     /** @return array{0: CarbonImmutable, 1: CarbonImmutable} [inicioJanela, fimJanela] */
     private function janela(CarbonImmutable $publicadoEm, string $horaLoja): array
     {
-        $fim = $publicadoEm->setTimeFromTimeString($horaLoja);
+        [$h, $m, $seg] = $this->analisarHora($horaLoja);
+        $fim = $publicadoEm->setTime($h, $m, $seg);
         if ($fim->lte($publicadoEm)) {
             $fim = $fim->addDay();
         }
         $inicio = $fim->subDay()->setTimeFromTimeString($this->janelaInicio);
 
         return [$inicio, $fim];
+    }
+
+    /** @return array{0: int, 1: int, 2: int} */
+    private function analisarHora(string $horaLoja): array
+    {
+        if (! preg_match('/^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/', $horaLoja, $mt)
+            || (int) $mt[1] > 23 || (int) $mt[2] > 59 || (int) ($mt[3] ?? 0) > 59) {
+            throw new \InvalidArgumentException("Hora da loja inválida: '{$horaLoja}'");
+        }
+        $h = [(int) $mt[1], (int) $mt[2], (int) ($mt[3] ?? 0)];
+
+        if (! preg_match('/^(\d{2}):(\d{2})/', $this->janelaInicio, $ji)) {
+            throw new \InvalidArgumentException("Início da janela inválido: '{$this->janelaInicio}'");
+        }
+        if ($h[0] * 3600 + $h[1] * 60 + $h[2] >= (int) $ji[1] * 3600 + (int) $ji[2] * 60) {
+            throw new \InvalidArgumentException("Hora da loja '{$horaLoja}' deve ser anterior ao início da janela ({$this->janelaInicio})");
+        }
+
+        return $h;
     }
 
     private function naJanela(CarbonImmutable $publicadoEm, CarbonImmutable $inicio, CarbonImmutable $fim): bool

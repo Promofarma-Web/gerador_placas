@@ -79,6 +79,7 @@ class RegraLiberacaoTest extends TestCase
 
         $depoisDeH = $this->t('2026-12-16 03:00');
         $this->assertSame(NotificacaoTipo::AVULSA, $this->regra()->tipo($depoisDeH, '02:00', $this->t('2026-12-16 03:05')));
+        $this->assertTrue($this->regra()->liberavel($depoisDeH, $agora->startOfDay(), '02:00', null, $this->t('2026-12-16 03:05')));
     }
 
     public function test_promocao_futura_nao_libera(): void
@@ -111,5 +112,57 @@ class RegraLiberacaoTest extends TestCase
         $publicado = $this->t('2026-12-15 23:00');
 
         $this->assertFalse($this->regra()->liberavel($publicado, $agora->startOfDay(), '07:00', $this->t('2026-12-16 07:04'), $agora));
+    }
+
+    public function test_h_igual_ou_depois_da_janela_lanca_excecao(): void
+    {
+        foreach (['22:00', '23:00'] as $h) {
+            try {
+                $this->regra()->tipo($this->t('2026-12-16 10:00'), $h, $this->t('2026-12-16 10:05'));
+                $this->fail("Era esperada exceção para H {$h}");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertStringContainsString($h, $e->getMessage());
+            }
+        }
+    }
+
+    public function test_h_vazio_ou_invalido_lanca_excecao(): void
+    {
+        foreach (['', 'abc', '25:00', '7h'] as $h) {
+            $agora = $this->t('2026-12-16 10:05');
+            try {
+                $this->regra()->liberavel($agora, $agora->startOfDay(), $h, null, $agora);
+                $this->fail("Era esperada exceção para H '{$h}'");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertStringContainsString("'{$h}'", $e->getMessage());
+            }
+        }
+    }
+
+    public function test_fuso_diferente_e_convertido_para_o_de_agora(): void
+    {
+        $publicado = CarbonImmutable::parse('2026-12-15 23:00', 'UTC'); // 20:00 em São Paulo
+        $agora = $this->t('2026-12-16 10:00');
+
+        $this->assertSame(NotificacaoTipo::AVULSA, $this->regra()->tipo($publicado, '07:00', $agora));
+        $this->assertTrue($this->regra()->liberavel($publicado, $agora->startOfDay(), '07:00', null, $agora));
+    }
+
+    public function test_fronteiras_da_janela(): void
+    {
+        $agora = $this->t('2026-12-17 08:00');
+
+        $this->assertSame(NotificacaoTipo::MANHA, $this->regra()->tipo($this->t('2026-12-16 22:00'), '07:00', $agora));
+        $this->assertSame(NotificacaoTipo::AVULSA, $this->regra()->tipo($this->t('2026-12-16 21:59:59'), '07:00', $agora));
+        $this->assertSame(NotificacaoTipo::AVULSA, $this->regra()->tipo($this->t('2026-12-17 07:00'), '07:00', $agora));
+    }
+
+    public function test_h_com_segundos_e_fracao(): void
+    {
+        $agora = $this->t('2026-12-16 07:05');
+        $publicado = $this->t('2026-12-15 23:00');
+
+        $this->assertSame(NotificacaoTipo::MANHA, $this->regra()->tipo($publicado, '07:00:00.0000000', $agora));
+        $this->assertFalse($this->regra()->liberavel($publicado, $agora->startOfDay(), '07:00:00.0000000', null, $agora));
     }
 }

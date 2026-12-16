@@ -15,6 +15,39 @@ services:
       - default
       - templates-promocionais_templates-promocionais_network
 
+  # Agendador: roda o schedule do Laravel (despachante, vigia, limpeza).
+  # Sem container_name, para poder subir mais de uma instância se preciso.
+  gerador_placas_scheduler:
+    build:
+      context: "./.docker"
+      dockerfile: Dockerfile
+    command: php artisan schedule:work
+    restart: unless-stopped
+    volumes:
+      - ./:/var/www/html/
+    networks:
+      - default
+      - templates-promocionais_templates-promocionais_network
+
+  # Workers da fila (liberar antes de preparar). Sem container_name: com
+  # replicas > 1 o nome fixo conflita. O cache de imagens fica em
+  # storage/app/cache-imagens, dentro do volume do projeto, compartilhado.
+  # Um deploy derruba job em andamento; o despachante recupera (Tarefa 13).
+  gerador_placas_worker:
+    build:
+      context: "./.docker"
+      dockerfile: Dockerfile
+    command: php artisan queue:work --queue=liberar,preparar --max-time=3600 --memory=512
+    restart: unless-stopped
+    stop_grace_period: 30s
+    deploy:
+      replicas: 3
+    volumes:
+      - ./:/var/www/html/
+    networks:
+      - default
+      - templates-promocionais_templates-promocionais_network
+
   gerador_placas_http:
     container_name: gerador_placas_http
     image: nginx:1.29-alpine

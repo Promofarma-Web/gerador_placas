@@ -77,7 +77,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 
 ---
 
-### Tarefa 1: Base de testes
+### Task 1: Base de testes
 
 **Arquivos:**
 - Criar: `scripts/testar.sh`, `tests/Support/BancoGerador.php`, `tests/Support/Fabrica.php`, `tests/Unit/.gitkeep`, `tests/Feature/BancoGeradorTest.php`
@@ -104,7 +104,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 5:** rodar `scripts/testar.sh`. Esperado: PASS, incluindo os 8 testes do `/visualizar` se a branch do PR #45 já estiver na base.
 - [ ] **Passo 6:** commit `":test base de testes com SQLite para as duas conexões"`.
 
-### Tarefa 2: Scripts SQL de produção
+### Task 2: Scripts SQL de produção
 
 **Arquivos:**
 - Criar em `database/sql/`:
@@ -131,7 +131,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** reler cada script procurando agregação sobre subconsulta, `SELECT *` e função aplicada sobre coluna filtrada. Corrigir o que aparecer.
 - [ ] **Passo 5:** commit `":sql scripts da fila do gerador (tabelas, passo publicar, agenda, D1, volta atrás)"`. **Não executar nenhum.**
 
-### Tarefa 3: Configuração, enums e modelos
+### Task 3: Configuração, enums e modelos
 
 **Arquivos:**
 - Criar: `config/gerador.php`, `app/Enums/Gerador/*.php`, `app/Models/Gerador/*.php`, `tests/Unit/Gerador/ConfigTest.php`
@@ -168,7 +168,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar o teste. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 4: `GridPaper` (M6), recebendo caminhos de JPEG (parte do M1)
+### Task 4: `GridPaper` (M6), recebendo caminhos de JPEG (parte do M1)
 
 **Arquivos:**
 - Criar: `app/Services/Paper/GridPaper.php`, `tests/Unit/Paper/GridPaperTest.php`, `tests/fixtures/etiqueta.jpg` (JPEG pequeno gerado com GD no próprio teste, se não houver)
@@ -195,7 +195,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 5:** rodar. Esperado: PASS, inclusive o de posições.
 - [ ] **Passo 6:** commit `":refactor GridPaper: PDFs a partir de caminhos JPEG, sem arquivo temporário"`.
 
-### Tarefa 5: `GenerateImage` com cache `.jpg` e janela deslizante (M1 + M2)
+### Task 5: `GenerateImage` com cache `.jpg` e janela deslizante (M1 + M2)
 
 **Arquivos:**
 - Modificar: `app/Services/TemplatePlacas/GenerateImage.php`, `app/Services/Generetor/BatchLabelGenerator.php`, `app/Http/Controllers/GenerateImage.php`
@@ -225,7 +225,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 5:** rodar tudo. Esperado: PASS.
 - [ ] **Passo 6:** commit `":perf cache de imagens em JPEG e janela deslizante na API de templates"`.
 
-### Tarefa 6: `LinhaResultado`, `PayloadBuilder` e `Folhas` (M4 + M7)
+### Task 6: `LinhaResultado`, `PayloadBuilder` e `Folhas` (M4 + M7)
 
 **Arquivos:**
 - Criar: `app/Gerador/LinhaResultado.php`, `app/Gerador/PayloadBuilder.php`, `app/Gerador/Folhas.php`, `tests/Unit/Gerador/PayloadBuilderTest.php`, `tests/Unit/Gerador/FolhasTest.php`
@@ -250,7 +250,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 7: Leitura do lote
+### Task 7: Leitura do lote
 
 **Arquivos:**
 - Criar: `app/Gerador/LoteQuery.php`, `tests/Feature/Gerador/LoteQueryTest.php`
@@ -272,7 +272,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 8: Job `PrepararLote`
+### Task 8: Job `PrepararLote`
 
 **Arquivos:**
 - Criar: `app/Jobs/PrepararLote.php`, `tests/Feature/Gerador/PrepararLoteTest.php`
@@ -295,7 +295,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 9: `Consolidador` (puro)
+### Task 9: `Consolidador` (puro)
 
 **Arquivos:**
 - Criar: `app/Gerador/Consolidador.php`, `app/Gerador/Consolidacao.php` (DTO readonly), `tests/Unit/Gerador/ConsolidadorTest.php`
@@ -322,7 +322,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 10: `RegraLiberacao` (puro)
+### Task 10: `RegraLiberacao` (puro)
 
 **Arquivos:**
 - Criar: `app/Gerador/RegraLiberacao.php`, `tests/Unit/Gerador/RegraLiberacaoTest.php`
@@ -351,7 +351,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 11: `MontadorLoja` e job `LiberarLoja` (M3, M5)
+### Task 11: `MontadorLoja` e job `LiberarLoja` (M3, M5)
 
 **Arquivos:**
 - Criar: `app/Gerador/MontadorLoja.php`, `app/Jobs/LiberarLoja.php`, `tests/Feature/Gerador/LiberarLojaTest.php`
@@ -380,7 +380,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 12: `EnvioNotificacao` e pendentes (M4)
+### Task 12: `EnvioNotificacao` e pendentes (M4)
 
 **Arquivos:**
 - Criar: `app/Gerador/EnvioNotificacao.php`, `tests/Feature/Gerador/EnvioNotificacaoTest.php`
@@ -405,7 +405,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 13: Scheduler, vigia, limpeza e comandos de operação
+### Task 13: Scheduler, vigia, limpeza e comandos de operação
 
 **Arquivos:**
 - Criar: `app/Console/Commands/Gerador/Despachar.php` (`gerador:despachar`), `Vigia.php` (`gerador:vigia`), `LimparCache.php` (`gerador:limpar-cache`), `Status.php` (`gerador:status`), `Reenviar.php` (`gerador:reenviar`), `tests/Feature/Gerador/ComandosTest.php`
@@ -436,7 +436,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 4:** rodar. Esperado: PASS.
 - [ ] **Passo 5:** commit.
 
-### Tarefa 14: Containers
+### Task 14: Containers
 
 **Arquivos:**
 - Modificar: `docker-compose.yaml`, `.env.example`
@@ -451,7 +451,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 1:** rodar `docker compose config -q`. Esperado: sem erro.
 - [ ] **Passo 2:** commit `":infra scheduler e workers da fila do gerador"`.
 
-### Tarefa 15: Correção da junção da reimpressão (Fase 0 da spec)
+### Task 15: Correção da junção da reimpressão (Fase 0 da spec)
 
 **Arquivos:**
 - Modificar: `app/Http/Controllers/Concerns/RecoversPdfData.php` (`buildPdfQuery`)
@@ -462,7 +462,7 @@ Situações que a spec implica e que nenhum teste de tarefa cobre de saída. Cad
 - [ ] **Passo 3:** rodar. Esperado: PASS.
 - [ ] **Passo 4:** commit `":fix reimpressão liga o produto pelo ID da linha de resultado"`.
 
-### Tarefa 16: Runbook, qualidade e roteiro de validação
+### Task 16: Runbook, qualidade e roteiro de validação
 
 **Arquivos:**
 - Criar: `docs/runbook-gerador-fila.md`

@@ -21,7 +21,7 @@ use Throwable;
 /**
  * Único ponto da fila que pode enviar a notificação da intranet a uma loja.
  *
- * Trava dupla: só envia com config('gerador.modo') === 'producao' E config('gerador.notificar_lojas') === true
+ * Trava dupla: só envia com Modo::atual() === PRODUCAO E config('gerador.notificar_lojas') === true
  * (e a notificação gravada em MODO PRODUCAO). Faltando qualquer uma, marca SOMBRA e não chama o sender.
  *
  * Idempotência: o serviço de notificação (notificacao_http, outro repositório) não foi encontrado para
@@ -53,12 +53,14 @@ final class EnvioNotificacao
      *     RegistrosNotificacao::daNotificacao($n) monta exatamente isso a partir do banco (1ª vez e retry).
      * @param bool               $comPendentes true só na liberação MANHA: junta os "pendentes de download" da loja
      *
+     * Antes do POST, reivindica no banco (MONTANDO/ERRO → ENVIO_INCERTO); sem a reivindicação, não envia.
      * Efeitos: 2xx → ENVIADA, ENVIADA_EM, RESPOSTA, lotes PREPARADO → LIBERADO, upsert em GERADOR_GONDOLA_VIGENTE.
      * 4xx/5xx → ERRO, TENTATIVAS + 1 e relança NotificationRejectedException (o retry só reenvia).
-     * Timeout, conexão ou qualquer falha durante o envio → ENVIO_INCERTO, sem relançar.
+     * Timeout, conexão, qualquer falha durante o envio, processo morto ou falha ao gravar o 2xx → fica ENVIO_INCERTO.
      */
     public function enviar(GeradorNotificacao $n, array $registros, bool $comPendentes): void
     {
+        // Atalho pelo modelo em memória; a garantia de verdade é a reivindicação atômica abaixo
         if (! in_array($n->STATUS, self::ENVIAVEIS, true)) {
             Log::info('gerador.envio', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA, 'ignorada' => $n->STATUS?->value]);
 
@@ -66,12 +68,20 @@ final class EnvioNotificacao
         }
 
         if (! self::podeNotificarLojas() || $n->MODO !== Modo::PRODUCAO) {
-            $n->update(['STATUS' => NotificacaoStatus::SOMBRA]);
+            if (Modo::atual() === Modo::PRODUCAO && config('gerador.notificar_lojas') !== true) {
+                Log::warning('gerador.envio.bloqueado_notificar_lojas', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA]);
+            }
+            // Condicional no banco: uma cópia antiga em memória nunca rebaixa uma notificação já enviada
+            GeradorNotificacao::query()
+                ->whereKey($n->NOTIFICACAO_ID)
+                ->whereIn('STATUS', self::valores(self::ENVIAVEIS))
+                ->update(['STATUS' => NotificacaoStatus::SOMBRA->value]);
+            $n->refresh();
 
             return;
         }
 
-        // Montado antes do envio: uma falha aqui é certeza de que nada saiu
+        // Montado antes da reivindicação: uma falha aqui é certeza de que nada saiu e não deixa a notificação presa
         $base = Notification::fromStore(
             store: (int) $n->LOJA,
             content: view('notification-content', [
@@ -81,22 +91,41 @@ final class EnvioNotificacao
         );
         $payload = new Notification($base->title, $base->content->render(), $base->categoryId, $base->userId, $base->recipientIds);
 
+        /*
+         * Reivindicação atômica: só um worker passa de MONTANDO/ERRO para ENVIO_INCERTO. Se o processo morrer
+         * depois do POST, ou o banco falhar ao gravar o resultado, a notificação já está ENVIO_INCERTO e
+         * nenhum retry reenvia. Só uma resposta 4xx/5xx (o serviço respondeu que não aceitou) volta para ERRO.
+         */
+        $reivindicada = GeradorNotificacao::query()
+            ->whereKey($n->NOTIFICACAO_ID)
+            ->whereIn('STATUS', self::valores(self::ENVIAVEIS))
+            ->update([
+                'STATUS' => NotificacaoStatus::ENVIO_INCERTO->value,
+                'ERRO_MSG' => 'Envio em andamento desde ' . now()->format('Y-m-d H:i:s') . '; se ficar assim, conferir na intranet.',
+            ]);
+
+        if ($reivindicada !== 1) {
+            Log::info('gerador.envio', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA, 'ignorada' => 'JA_REIVINDICADA']);
+            $n->refresh();
+
+            return;
+        }
+        $n->refresh();
+
         try {
             $resposta = $this->sender->send($payload);
         } catch (NotificationRejectedException $e) {
-            $n->update([
-                'STATUS' => NotificacaoStatus::ERRO,
-                'TENTATIVAS' => (int) $n->TENTATIVAS + 1,
+            GeradorNotificacao::query()->whereKey($n->NOTIFICACAO_ID)->increment('TENTATIVAS', 1, [
+                'STATUS' => NotificacaoStatus::ERRO->value,
                 'ERRO_MSG' => mb_substr($e->getMessage() . ' ' . $e->body, 0, 4000),
             ]);
+            $n->refresh();
 
             throw $e;
         } catch (Throwable $e) {
-            // Timeout, conexão caída ou resposta ilegível: pode ter chegado. Prefiro um aviso atrasado a um duplicado.
-            $n->update([
-                'STATUS' => NotificacaoStatus::ENVIO_INCERTO,
-                'ERRO_MSG' => mb_substr(get_class($e) . ': ' . $e->getMessage(), 0, 4000),
-            ]);
+            // Timeout, conexão caída ou resposta ilegível: pode ter chegado. Fica ENVIO_INCERTO de propósito
+            // (qualquer Throwable, não só ConnectionException): prefiro um aviso atrasado a um duplicado.
+            $n->update(['ERRO_MSG' => mb_substr(get_class($e) . ': ' . $e->getMessage(), 0, 4000)]);
             Log::warning('gerador.envio_incerto', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA, 'erro' => $e->getMessage()]);
 
             return;
@@ -105,20 +134,28 @@ final class EnvioNotificacao
         $this->concluir($n, $registros, $this->idResposta($resposta));
     }
 
-    /** As duas chaves, comparadas estritamente: 'producao' minúsculo e true booleano */
+    /**
+     * Trava dupla: modo produção (sem diferença de caixa, como o MODO é gravado) e
+     * gerador.notificar_lojas estritamente true.
+     */
     public static function podeNotificarLojas(): bool
     {
-        return config('gerador.modo') === 'producao' && config('gerador.notificar_lojas') === true;
+        return Modo::atual() === Modo::PRODUCAO && config('gerador.notificar_lojas') === true;
+    }
+
+    /** @param list<NotificacaoStatus> $status */
+    private static function valores(array $status): array
+    {
+        return array_map(fn (NotificacaoStatus $s): string => $s->value, $status);
     }
 
     private function concluir(GeradorNotificacao $n, array $registros, ?string $resposta): void
     {
         $agora = now();
-        $enviada = ['STATUS' => NotificacaoStatus::ENVIADA, 'ENVIADA_EM' => $agora, 'RESPOSTA' => $resposta];
 
         try {
-            DB::connection('sqlsrv_secondary')->transaction(function () use ($n, $registros, $agora, $enviada): void {
-                $n->update($enviada);
+            DB::connection('sqlsrv_secondary')->transaction(function () use ($n, $registros, $agora, $resposta): void {
+                $n->update(['STATUS' => NotificacaoStatus::ENVIADA, 'ENVIADA_EM' => $agora, 'RESPOSTA' => $resposta, 'ERRO_MSG' => null]);
 
                 GeradorLote::query()
                     ->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)
@@ -128,11 +165,14 @@ final class EnvioNotificacao
                 $this->atualizarGondola($n, $registros, $agora);
             });
         } catch (Throwable $e) {
-            // O aviso já saiu: o que impede um segundo envio é a notificação ficar ENVIADA
-            GeradorNotificacao::query()->whereKey($n->NOTIFICACAO_ID)->update([
-                ...$enviada,
-                'STATUS' => NotificacaoStatus::ENVIADA->value,
-                'ERRO_MSG' => mb_substr('Enviada; falha ao concluir: ' . $e->getMessage(), 0, 4000),
+            // O aviso saiu, mas o banco não registrou: fica ENVIO_INCERTO (gravado na reivindicação), nenhum retry reenvia
+            $lotes = rescue(fn () => GeradorLote::query()->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)->pluck('LOTE_ID')->map(fn ($id) => (int) $id)->all(), [], false);
+            Log::error('gerador.envio.conclusao_falhou', [
+                'notificacao_id' => $n->NOTIFICACAO_ID,
+                'loja' => (int) $n->LOJA,
+                'lotes' => $lotes,
+                'resposta' => $resposta,
+                'erro' => $e->getMessage(),
             ]);
 
             throw $e;

@@ -18,6 +18,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Tests\Support\BancoGerador;
 use Tests\Support\Fabrica;
 use Tests\TestCase;
@@ -116,7 +117,7 @@ class EnvioNotificacaoTest extends TestCase
     {
         Http::fake(['*' => Http::response(['id' => 1], 201)]);
 
-        foreach ([['sombra', false], ['sombra', true], ['producao', false], ['producao', 'true'], ['PRODUCAO', true]] as [$modo, $notificar]) {
+        foreach ([['sombra', false], ['sombra', true], ['producao', false], ['producao', 'true'], ['PRODUCAO', false], ['producao', 1]] as [$modo, $notificar]) {
             config(['gerador.modo' => $modo, 'gerador.notificar_lojas' => $notificar]);
             $n = $this->notificacaoMontada();
 
@@ -239,6 +240,99 @@ class EnvioNotificacaoTest extends TestCase
         $this->enviar($n);
         Http::assertNothingSent();
         $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->fresh()->STATUS);
+    }
+
+    public function test_modo_maiusculo_bloqueado_por_notificar_lojas_avisa_no_log(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        Log::spy();
+        config(['gerador.modo' => 'PRODUCAO', 'gerador.notificar_lojas' => false]);
+        $n = $this->notificacaoMontada();
+
+        $this->enviar($n);
+
+        Http::assertNothingSent();
+        $this->assertSame(NotificacaoStatus::SOMBRA, $n->fresh()->STATUS);
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg) => $msg === 'gerador.envio.bloqueado_notificar_lojas')->once();
+    }
+
+    public function test_modo_maiusculo_com_notificar_lojas_envia(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        config(['gerador.modo' => 'PRODUCAO', 'gerador.notificar_lojas' => true]);
+        $n = $this->notificacaoMontada();
+
+        $this->enviar($n);
+
+        Http::assertSentCount(1);
+        $this->assertSame(NotificacaoStatus::ENVIADA, $n->fresh()->STATUS);
+    }
+
+    public function test_dois_workers_com_modelo_antigo_enviam_uma_vez(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+        $registros = (new RegistrosNotificacao)->daNotificacao($n);
+        // As duas cópias foram lidas antes de qualquer envio: ambas acham que está MONTANDO
+        $a = GeradorNotificacao::find($n->NOTIFICACAO_ID);
+        $b = GeradorNotificacao::find($n->NOTIFICACAO_ID);
+
+        app(EnvioNotificacao::class)->enviar($a, $registros, true);
+        app(EnvioNotificacao::class)->enviar($b, $registros, true);
+
+        Http::assertSentCount(1);
+        $this->assertSame(NotificacaoStatus::ENVIADA, $n->fresh()->STATUS);
+    }
+
+    public function test_envio_incerto_nunca_envia(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+        $n->update(['STATUS' => NotificacaoStatus::ENVIO_INCERTO]);
+
+        $this->enviar($n);
+        // Mesmo com o modelo em memória dizendo ERRO (cópia antiga), o banco manda
+        $n->STATUS = NotificacaoStatus::ERRO;
+        app(EnvioNotificacao::class)->enviar($n, [], true);
+
+        Http::assertNothingSent();
+        $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->fresh()->STATUS);
+    }
+
+    public function test_falha_do_banco_depois_do_envio_fica_incerto_e_nao_reenvia(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 321], 201)]);
+        Log::spy();
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+        $registros = (new RegistrosNotificacao)->daNotificacao($n);
+        $lote = GeradorLote::query()->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)->sole();
+        // O banco cai na hora de gravar ENVIADA
+        GeradorNotificacao::updating(function (GeradorNotificacao $m) {
+            if ($m->STATUS === NotificacaoStatus::ENVIADA) {
+                throw new \RuntimeException('banco caiu');
+            }
+        });
+
+        try {
+            app(EnvioNotificacao::class)->enviar($n, $registros, true);
+            $this->fail('A falha ao concluir precisa subir.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('banco caiu', $e->getMessage());
+        }
+
+        $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->fresh()->STATUS);
+        $this->assertSame(LoteStatus::PREPARADO, $lote->fresh()->STATUS);
+        Log::shouldHaveReceived('error')->withArgs(fn ($msg, $ctx) => $msg === 'gerador.envio.conclusao_falhou'
+            && $ctx['notificacao_id'] === $n->NOTIFICACAO_ID
+            && $ctx['loja'] === 8
+            && $ctx['lotes'] === [$lote->LOTE_ID])->once();
+
+        // Retry do job: nada sai de novo
+        app(EnvioNotificacao::class)->enviar(GeradorNotificacao::find($n->NOTIFICACAO_ID), $registros, true);
+        Http::assertSentCount(1);
     }
 
     public function test_enviada_nao_reenvia(): void

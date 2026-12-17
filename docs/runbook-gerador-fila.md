@@ -27,6 +27,23 @@ Convenções deste documento:
   - **Nunca rode `php artisan optimize:clear` nem `cache:clear`** neste servidor: o cache do app em produção aponta
     para o banco do ERP e o comando tenta `delete from [cache]` lá. Se `bootstrap/cache/` tiver `config.php` ou
     `routes-v7.php`, use `config:clear` / `route:clear`, um de cada vez.
+- **Timer antigo e o script dele (conferido em 17/12/2026):**
+  - `gerador-placas-recover.timer` chama `gerador-placas-recover.service` (`Type=oneshot`), que roda
+    `/usr/local/bin/recuperar-produtos.sh`: um `docker exec gerador_placas_php php artisan products:recover
+    --loja=N --agrupar --paralelo=1` por loja, de 1 a 110. Nada disso está no repositório.
+  - **Desde 17/12 o script tem trava** (linhas 2–3): `flock -n` em `/var/lock/recuperar-produtos.lock`. Uma segunda
+    execução enquanto outra roda sai na hora com `Já existe uma recuperação em andamento; saindo.`, sem tocar em
+    loja nenhuma. Cópia do script sem trava: `/usr/local/bin/recuperar-produtos.sh.antes-trava-20261217`.
+  - **Por quê:** em 14/12, 12:04–12:32, o script rodado à mão (fora do systemd, então sem a proteção do
+    `oneshot` e sem aparecer no journal) andou lado a lado com o timer das 12:00 e gerou **717 etiquetas em
+    dobro em 18 lojas** (PDFs gêmeos, mesmo template e minuto, números de requisição intercalados).
+  - **Disparar fora de hora: só `sudo systemctl start gerador-placas-recover.service`.** Nunca rode o script nem o
+    `products:recover` direto. Sem `sudo`, o script nem roda (o arquivo da trava é do root).
+  - A trava protege **só script contra script**. Ela não enxerga a fila nova: com a fila em produção, uma execução
+    do script gera em dobro com ela (veja 3.2).
+  - Testar a trava sem gerar nada (com o serviço `inactive`): `sudo flock -n /var/lock/recuperar-produtos.lock -c
+    '/usr/local/bin/recuperar-produtos.sh'` → ✅ só a mensagem `Já existe uma recuperação em andamento; saindo.`
+    **Nunca** teste rodando o script sozinho: com a trava livre ele processa as 110 lojas e notifica.
 - **Job do ERP**: "PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS". Os scripts 030, 031, 032 e 099
   **se recusam a rodar com o job em execução** ("O job esta rodando agora..."). Se aparecer essa mensagem,
   espere o ciclo terminar e rode de novo — nada foi alterado.
@@ -407,6 +424,10 @@ systemctl list-timers gerador-placas-recover.timer --all
 
 ✅ Sem próxima execução (coluna NEXT vazia / `n/a`).
 
+A partir daqui, **ninguém roda `recuperar-produtos.sh`, `systemctl start gerador-placas-recover.service` nem
+`products:recover`**: a fila é a produção, e a trava do script não enxerga a fila (placa sairia em dobro). O
+script fica no servidor, com a trava, para a volta atrás (seção 4, passo 4).
+
 ### 3.3 Anotar o `@CORTE`
 
 O `@CORTE` diz ao passo publicar a partir de quando os lotes são da fila. Veja o início e o fim da última execução
@@ -533,7 +554,13 @@ sudo systemctl enable --now gerador-placas-recover.timer
 systemctl list-timers gerador-placas-recover.timer --all
 ```
 
-✅ Próxima execução listada. Na próxima hora do timer, o journal mostra as lojas sendo processadas:
+✅ Próxima execução listada. Confira que o script ainda tem a trava (linhas 2 e 3 com `exec 9>` e `flock`):
+
+```bash
+head -3 /usr/local/bin/recuperar-produtos.sh
+```
+
+Na próxima hora do timer, o journal mostra as lojas sendo processadas:
 
 ```bash
 sudo journalctl -u gerador-placas-recover.service --since today --no-pager -o short-iso

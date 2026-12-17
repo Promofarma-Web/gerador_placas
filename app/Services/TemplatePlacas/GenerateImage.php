@@ -6,7 +6,9 @@ namespace App\Services\TemplatePlacas;
 
 use App\Dto\Payload;
 use App\Dto\PayloadProduct;
+use GuzzleHttp\Psr7\Response as Psr7Response;
 use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -14,38 +16,35 @@ use RuntimeException;
 
 final class GenerateImage
 {
-    /** Requisições simultâneas à API de templates */
-    private const CONCURRENCY = 16;
-
     /** Qualidade menor deixa a conversão, o cache e os PDFs mais leves */
     private const JPEG_QUALITY = 75;
 
-    /** Diretório do cache de imagens; nulo desativa o cache (ativado pelo products:recover) */
-    private ?string $cacheDir = null;
+    /** Diretório do cache de imagens (config gerador.cache_dir); o cache está sempre ativo */
+    private string $cacheDir;
 
-    /** Ativa o cache em disco: imagens com o mesmo conteúdo são geradas uma vez e reaproveitadas entre lojas */
+    public function __construct()
+    {
+        $this->cacheDir = (string) config('gerador.cache_dir');
+    }
+
+    /**
+     * Troca o diretório do cache. Só o caminho antigo (products:recover) usa isto;
+     * nulo volta ao diretório da configuração.
+     */
     public function cacheIn(?string $dir): void
     {
-        if ($dir !== null) {
-            File::ensureDirectoryExists($dir);
-        }
-
-        $this->cacheDir = $dir;
+        $this->cacheDir = $dir ?? (string) config('gerador.cache_dir');
     }
 
     /**
      * Baixa para o cache as imagens ainda não baixadas, sem mantê-las em memória.
-     * Falhas ficam de fora do cache e são tentadas de novo (e reportadas) na geração do PDF.
+     * Falhas ficam de fora do cache e são reportadas em `falhas` (chave do cache => mensagem).
      *
-     * @param Payload[] $payloads
-     * @return array{total: int, cached: int, downloaded: int, failed: int}
+     * @param  Payload[]  $payloads
+     * @return array{total: int, cached: int, downloaded: int, failed: int, falhas: array<string, string>}
      */
-    public function download(array $payloads): array
+    public function aquecer(array $payloads): array
     {
-        if ($this->cacheDir === null) {
-            throw new RuntimeException('O download das imagens exige o cache ativo (cacheIn)');
-        }
-
         $bodies = [];
 
         foreach ($payloads as $payload) {
@@ -54,123 +53,147 @@ final class GenerateImage
             }
         }
 
-        $pending = array_filter($bodies, fn(string $key): bool => ! File::exists("{$this->cacheDir}/{$key}"), ARRAY_FILTER_USE_KEY);
-        $failed = 0;
+        $pending = array_filter($bodies, fn (string $key): bool => ! is_file($this->path($key)), ARRAY_FILTER_USE_KEY);
 
-        $this->request(
-            $pending,
-            fn(string $key, string $image) => $this->toCache($key, $image),
-            function () use (&$failed): void {
-                $failed++;
-            },
-        );
+        $falhas = $this->request($pending);
 
         return [
             'total' => count($bodies),
             'cached' => count($bodies) - count($pending),
-            'downloaded' => count($pending) - $failed,
-            'failed' => $failed,
+            'downloaded' => count($pending) - count($falhas),
+            'failed' => count($falhas),
+            'falhas' => $falhas,
         ];
     }
 
-    public function handle(Payload $payload): Collection
+    /**
+     * Mesmo que aquecer(); nome do caminho antigo (products:recover).
+     *
+     * @param  Payload[]  $payloads
+     * @return array{total: int, cached: int, downloaded: int, failed: int, falhas: array<string, string>}
+     */
+    public function download(array $payloads): array
+    {
+        return $this->aquecer($payloads);
+    }
+
+    /**
+     * Um caminho absoluto de JPEG por cópia (quantity, mínimo 1), agrupado por produto.
+     * Baixa o que faltar no cache; falha da API lança RuntimeException.
+     *
+     * @return Collection<int, string>
+     */
+    public function caminhos(Payload $payload): Collection
     {
         $bodies = $this->bodies($payload);
-        $keys = array_map(fn(array $body): string => $this->key($body), $bodies);
+        $keys = array_map(fn (array $body): string => $this->key($body), $bodies);
 
         /** Produtos com o mesmo conteúdo compartilham a chave e geram uma única requisição */
-        $images = $this->fetch(array_combine($keys, $bodies));
+        $pending = array_filter(
+            array_combine($keys, $bodies),
+            fn (string $key): bool => ! is_file($this->path($key)),
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        $falhas = $this->request($pending);
+
+        if ($falhas !== []) {
+            $key = array_key_first($falhas);
+            $produto = $payload->payloads[array_search($key, $keys, true)]->product;
+
+            throw new RuntimeException(sprintf(
+                'Falha ao gerar a imagem do produto %d (chave %s; %d no total): %s',
+                $produto,
+                $key,
+                count($falhas),
+                $falhas[$key],
+            ));
+        }
 
         $results = [];
 
         foreach ($payload->payloads as $index => $product) {
-            if (! isset($results[$product->product])) {
-                $results[$product->product] = [];
-            }
+            $results[$product->product] ??= [];
 
-            array_push($results[$product->product], ...array_fill($index, max(1, $product->quantity), [
-                'enconde' => $images[$keys[$index]],
-            ]));
+            array_push($results[$product->product], ...array_fill(0, max(1, $product->quantity), $this->path($keys[$index])));
         }
 
-        return collect($results)->collapse()->map(fn(array $result): string => $result['enconde']);
-    }
-
-    /**
-     * @param array<string, array> $bodies corpo da requisição indexado pela chave do cache
-     * @return array<string, string> imagem indexada pela chave do cache
-     */
-    private function fetch(array $bodies): array
-    {
-        $images = [];
-
-        foreach ($bodies as $key => $body) {
-            $cached = $this->fromCache($key);
-
-            if ($cached !== null) {
-                $images[$key] = $cached;
-                unset($bodies[$key]);
-            }
-        }
-
-        $this->request(
-            $bodies,
-            function (string $key, string $image) use (&$images): void {
-                $images[$key] = $image;
-                $this->toCache($key, $image);
-            },
-            fn(string $key, \Throwable $th) => throw $th,
-        );
-
-        return $images;
+        return collect($results)->collapse()->values();
     }
 
     /** Corpo enviado à API para cada produto do payload */
     private function bodies(Payload $payload): array
     {
-        return array_map(fn(PayloadProduct $product): array => [
+        return array_map(fn (PayloadProduct $product): array => [
             ...$payload->toArray(),
             'payload' => $product->toArray(),
         ], $payload->payloads);
     }
 
     /**
-     * Busca as imagens na API em lotes simultâneos e entrega cada uma, já em JPEG, ao $onImage
+     * Busca as imagens na API com janela deslizante de config('gerador.api_concorrencia')
+     * requisições simultâneas e grava cada uma, já em JPEG, no cache.
      *
-     * @param array<string, array> $bodies corpo da requisição indexado pela chave do cache
+     * @param  array<string, array>  $bodies  corpo da requisição indexado pela chave do cache
+     * @return array<string, string> mensagem de erro por chave do cache
      */
-    private function request(array $bodies, \Closure $onImage, \Closure $onFailure): void
+    private function request(array $bodies): array
     {
-        foreach (array_chunk($bodies, self::CONCURRENCY, true) as $chunk) {
-            $responses = Http::pool(fn(Pool $pool): array => array_map(
-                fn(string $key, array $body) => $pool->as($key)
-                    ->baseUrl(config('services.template_placas.url'))
-                    ->acceptJson()
+        if ($bodies === []) {
+            return [];
+        }
+
+        File::ensureDirectoryExists($this->cacheDir);
+
+        $concurrency = max(1, (int) config('gerador.api_concorrencia'));
+        $timeout = (int) config('gerador.api_timeout');
+
+        $falhas = [];
+
+        /**
+         * O segundo argumento do Http::pool é a janela: uma requisição nova entra assim que outra termina.
+         * Cada imagem é gravada no cache por afterResponse, assim que chega; o pool só guarda um marcador
+         * vazio no lugar da resposta, então a memória não cresce com o número de etiquetas.
+         */
+        $responses = Http::pool(function (Pool $pool) use ($bodies, $timeout, &$falhas): array {
+            return array_map(
+                function (string $key, array $body) use ($pool, $timeout, &$falhas) {
+                    return $pool->as($key)
+                        ->baseUrl(config('services.template_placas.url'))
+                        ->timeout($timeout)
+                        ->acceptJson()
+                        ->afterResponse(function (Response $response) use ($key, &$falhas): Response {
+                            try {
+                                $this->toCache($key, $this->toJpeg($this->image($response)));
+                            } catch (\Throwable $th) {
+                                $falhas[$key] = $th->getMessage();
+                            }
+
+                            return new Response(new Psr7Response(204));
+                        })
                     /** format=jpg: a API devolve JPEG pronto; fora da chave do cache */
-                    ->post('/generate-image-product', [...$body, 'format' => 'jpg', 'quality' => self::JPEG_QUALITY]),
-                array_keys($chunk),
-                $chunk,
-            ));
+                        ->post('/generate-image-product', [...$body, 'format' => 'jpg', 'quality' => self::JPEG_QUALITY]);
+                },
+                array_keys($bodies),
+                $bodies,
+            );
+        }, $concurrency);
 
-            foreach ($responses as $key => $response) {
-                try {
-                    $image = $this->toJpeg($this->image($response));
-                } catch (\Throwable $th) {
-                    $onFailure($key, $th);
-
-                    continue;
-                }
-
-                $onImage($key, $image);
+        /** Falha de conexão chega como exceção no lugar da resposta (não passa pelo afterResponse) */
+        foreach ($responses as $key => $response) {
+            if ($response instanceof \Throwable) {
+                $falhas[(string) $key] = 'Invalid response for api: '.$response->getMessage();
             }
         }
+
+        return $falhas;
     }
 
     /** O pool devolve a exceção no lugar da resposta quando a conexão falha */
     private function image(mixed $response): string
     {
         if ($response instanceof \Throwable) {
-            throw new RuntimeException('Invalid response for api: ' . $response->getMessage(), previous: $response);
+            throw new RuntimeException('Invalid response for api: '.$response->getMessage(), previous: $response);
         }
 
         if ($response->failed() || $response->json('status') !== 'success' || $response->json('image') === null) {
@@ -185,17 +208,29 @@ final class GenerateImage
     }
 
     /**
-     * A API devolve PNG com transparência, que o FPDF desmonta pixel a pixel (~0,5s por etiqueta);
-     * JPEG é embutido direto. A transparência vira fundo branco.
-     * Versões da API sem suporte a format=jpg ainda devolvem PNG, por isso a conversão continua aqui.
+     * A API devolve JPEG (format=jpg), gravado como veio. Versões sem suporte ainda devolvem PNG
+     * com transparência, que o FPDF desmonta pixel a pixel (~0,5 s por etiqueta): nesse caso a GD
+     * converte, e a transparência vira fundo branco. Devolve os bytes do JPEG.
      */
     private function toJpeg(string $dataUrl): string
     {
-        if (str_starts_with($dataUrl, 'data:image/jpeg;')) {
-            return $dataUrl;
+        $virgula = strpos($dataUrl, ',');
+
+        if ($virgula === false) {
+            throw new RuntimeException('Invalid image returned by api');
         }
 
-        $source = imagecreatefromstring(base64_decode(substr($dataUrl, strpos($dataUrl, ',') + 1)));
+        $bytes = base64_decode(substr($dataUrl, $virgula + 1), true);
+
+        if ($bytes === false || $bytes === '') {
+            throw new RuntimeException('Invalid image returned by api');
+        }
+
+        if (str_starts_with($bytes, "\xFF\xD8\xFF")) {
+            return $bytes;
+        }
+
+        $source = imagecreatefromstring($bytes);
 
         if ($source === false) {
             throw new RuntimeException('Invalid image returned by api');
@@ -211,7 +246,7 @@ final class GenerateImage
         ob_start();
         imagejpeg($jpeg, null, self::JPEG_QUALITY);
 
-        return 'data:image/jpeg;base64,' . base64_encode(ob_get_clean());
+        return (string) ob_get_clean();
     }
 
     /** Loja, ID da linha e quantidade não aparecem na imagem, então ficam fora da chave */
@@ -222,25 +257,17 @@ final class GenerateImage
         return sha1(json_encode($body));
     }
 
-    private function fromCache(string $key): ?string
+    private function path(string $key): string
     {
-        if ($this->cacheDir === null || ! File::exists("{$this->cacheDir}/{$key}")) {
-            return null;
-        }
-
-        return File::get("{$this->cacheDir}/{$key}");
+        return "{$this->cacheDir}/{$key}.jpg";
     }
 
     /** Grava em um arquivo temporário e renomeia, para outro processo nunca ler uma imagem pela metade */
-    private function toCache(string $key, string $image): void
+    private function toCache(string $key, string $bytes): void
     {
-        if ($this->cacheDir === null) {
-            return;
-        }
+        $tmp = "{$this->cacheDir}/{$key}.".getmypid().'.tmp';
 
-        $tmp = "{$this->cacheDir}/{$key}." . getmypid() . '.tmp';
-
-        File::put($tmp, $image);
-        File::move($tmp, "{$this->cacheDir}/{$key}");
+        File::put($tmp, $bytes);
+        File::move($tmp, $this->path($key));
     }
 }

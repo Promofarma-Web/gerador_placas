@@ -40,7 +40,8 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
+            // Maior que gerador.job_timeout (600): senão a fila reentrega um job ainda em execução
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 660),
             'after_commit' => false,
         ],
 
@@ -103,7 +104,8 @@ return [
     */
 
     'batching' => [
-        'database' => env('DB_CONNECTION', 'sqlite'),
+        // Mesma conexão da fila: job_batches fica em promofarma_api (database/sql/010)
+        'database' => env('DB_QUEUE_CONNECTION', env('DB_CONNECTION', 'sqlite')),
         'table' => 'job_batches',
     ],
 
@@ -122,7 +124,8 @@ return [
 
     'failed' => [
         'driver' => env('QUEUE_FAILED_DRIVER', 'database-uuids'),
-        'database' => env('DB_CONNECTION', 'sqlite'),
+        // Mesma conexão da fila: failed_jobs fica em promofarma_api (database/sql/010)
+        'database' => env('DB_QUEUE_CONNECTION', env('DB_CONNECTION', 'sqlite')),
         'table' => 'failed_jobs',
     ],
 

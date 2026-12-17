@@ -1,0 +1,91 @@
+SET NOEXEC ON;
+-- =============================================================================
+-- 099b_remocoes_SO_COM_OK.sql — REMOÇÕES DEFINITIVAS. SÓ COM OK DO LUCAS.
+-- ATENÇÃO: o SET NOEXEC ON da linha 1 continua valendo na aba. Depois de abrir
+-- este arquivo, rode SET NOEXEC OFF; ou feche a aba antes de usar outro script
+-- nela (senão o outro script só compila e não faz nada, sem erro).
+-- -----------------------------------------------------------------------------
+-- ORDEM DOS SCRIPTS
+--   fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')
+--   virada      : 040 (só se D1 aprovado, com @SO_MOSTRAR = 0) → 032 → 030 (@MODO = 'PRODUCAO', com @CORTE) → 031
+--   volta atrás : 099 (remoções definitivas: este 099b, só com ok do Lucas)
+--
+-- O QUE É
+--   Tudo aqui apaga algo sem volta: o passo publicar do job, as tabelas novas
+--   (com o histórico de lotes e notificações), as tabelas da fila/cache do
+--   Laravel e o índice do 020. Spec 11.4: na volta atrás as tabelas novas
+--   FICAM, sem uso; nada disto faz parte da volta atrás.
+--
+-- TRAVAS
+--   1. A primeira linha (SET NOEXEC ON) faz o SQL Server só compilar, sem
+--      executar nada, mesmo que alguém rode o arquivo inteiro.
+--   2. Todas as linhas abaixo estão comentadas com "--".
+--   Para usar um bloco: só depois de um "pode" explícito do Lucas, conferir as
+--   contagens (validação do 010), copiar o bloco para uma janela nova, tirar
+--   os "--" e rodar lá (sem o SET NOEXEC ON).
+-- =============================================================================
+--
+-- -----------------------------------------------------------------------------
+-- (a) tirar o passo "Publicar lotes do gerador" do job — SÓ COM OK DO LUCAS
+--     O step é achado pelo NOME (nunca por número fixo).
+-- -----------------------------------------------------------------------------
+-- USE msdb;
+-- GO
+-- DECLARE @job_id uniqueidentifier;
+-- DECLARE @step_id int;
+-- DECLARE @qtd int;
+-- WITH job AS (
+--     SELECT j.job_id
+--     FROM dbo.sysjobs AS j
+--     WHERE j.name = N'PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS'
+-- )
+-- SELECT @job_id = job_id FROM job;
+-- WITH passo AS (
+--     SELECT s.step_id
+--     FROM dbo.sysjobsteps AS s
+--     WHERE s.job_id = @job_id
+--       AND s.step_name = N'Publicar lotes do gerador'
+-- )
+-- SELECT @qtd = COUNT(1), @step_id = MAX(step_id) FROM passo;
+-- IF @job_id IS NULL OR @qtd <> 1
+-- BEGIN
+--     RAISERROR('Job ou passo publicar nao encontrado (ou mais de um). Nada foi removido.', 16, 1);
+--     RETURN;
+-- END;
+-- PRINT CONCAT('Removendo o step ', @step_id, ' (Publicar lotes do gerador).');
+-- EXEC dbo.sp_delete_jobstep @job_id = @job_id, @step_id = @step_id;
+-- GO
+--
+-- -----------------------------------------------------------------------------
+-- (b) tabelas novas da fila — SÓ COM OK DO LUCAS (ordem por causa das FKs)
+-- -----------------------------------------------------------------------------
+-- USE PROMOFARMA_API;
+-- GO
+-- DROP TABLE IF EXISTS dbo.GERADOR_LOTE_REQUISICOES;
+-- DROP TABLE IF EXISTS dbo.GERADOR_LOTES;
+-- DROP TABLE IF EXISTS dbo.GERADOR_NOTIFICACOES;
+-- DROP TABLE IF EXISTS dbo.GERADOR_CICLOS;
+-- DROP TABLE IF EXISTS dbo.GERADOR_GONDOLA_VIGENTE;
+-- DROP TABLE IF EXISTS dbo.GERADOR_LOJAS;
+-- GO
+--
+-- -----------------------------------------------------------------------------
+-- (c) tabelas da fila/cache do Laravel — SÓ COM OK DO LUCAS
+--     Conferir antes se nenhuma outra aplicação usa estas tabelas em PROMOFARMA_API.
+-- -----------------------------------------------------------------------------
+-- USE PROMOFARMA_API;
+-- GO
+-- DROP TABLE IF EXISTS dbo.jobs;
+-- DROP TABLE IF EXISTS dbo.job_batches;
+-- DROP TABLE IF EXISTS dbo.failed_jobs;
+-- DROP TABLE IF EXISTS dbo.cache;
+-- DROP TABLE IF EXISTS dbo.cache_locks;
+-- GO
+--
+-- -----------------------------------------------------------------------------
+-- (d) índice de apoio do 020 — SÓ COM OK DO LUCAS (não atrapalha o fluxo antigo)
+-- -----------------------------------------------------------------------------
+-- USE PBS_PROMOFARMA_DADOS;
+-- GO
+-- DROP INDEX IF EXISTS IX_EPR_CRIADO_EM ON dbo.ETIQUETA_PLACAS_RESULTADO;
+-- GO

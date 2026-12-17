@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gerador de placas: diagnóstico</title>
+<meta name="claude:search" content="Relatório de diagnóstico técnico do gerador de placas e etiquetas: por que gera etiquetas duplicadas e por que demora. Abre com a conclusão, mostra o caso de um produto com sete preços diferentes, a linha do tempo de um dia, índices do banco e as decisões propostas. Documento sóbrio em tom de relatório de engenharia, com tabelas e barras.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--ink:light-dark(#141210,#ece8e2);--mut:light-dark(#5c5750,#a7a097);--pan:light-dark(#fff,#211e1b);--line:light-dark(#cfc9c0,#3a3530);--acc:#c8371e;--acc2:light-dark(#f6ddd6,#3b1d16);--ok:light-dark(#2f5d3a,#8fc29b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font-size:.92em}html{scroll-padding-top:72px}
+main,header,nav{max-width:1240px;margin:0 auto;padding:0 20px}
+header{padding-top:36px;padding-bottom:12px}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:.2em 0 .3em;font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;margin:0 0 .5em}
+h3{font-size:18px;margin:1.4em 0 .4em}
+p,li{max-width:72ch}
+.meta{color:var(--mut);font-size:14px}
+nav{position:static;padding-top:6px;padding-bottom:6px}
+nav .scroll{display:flex;gap:6px;white-space:nowrap;padding-bottom:4px}
+nav a{color:var(--ink);text-decoration:none;border:1px solid var(--line);padding:8px 12px;border-radius:999px;font-size:14px;background:var(--pan)}
+nav a:hover,nav a:focus-visible{border-color:var(--acc);outline:none}
+@media(min-width:900px){nav{position:sticky;top:0;background:var(--bg);z-index:2}}
+section{padding:34px 0;border-top:1px solid var(--line)}
+.verdict{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){.verdict{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:20px}
+.lead{font-size:19px;line-height:1.5}
+.big{font-size:44px;font-weight:700;line-height:1;color:var(--acc)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:18px 0}
+.figs div{background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:14px}
+.figs b{display:block;font-size:30px;line-height:1.1}
+.figs span{color:var(--mut);font-size:14px}
+.rows{display:grid;gap:8px;margin:10px 0}
+.row{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px}
+.bar{height:22px;background:var(--acc2);border-radius:3px;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:3px}
+.bar i.n{background:var(--mut)}
+.row b{text-align:end}
+.prices{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.tag{border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:8px 10px;font-size:14px;line-height:1.2}
+.tag b{display:block;font-size:18px}
+.tag.ok{border-color:var(--ok);outline:2px solid var(--ok)}
+.tag s{color:var(--mut)}
+table{border-collapse:collapse;width:100%;background:var(--pan);border:1px solid var(--line);font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700;background:var(--bg)}
+.acc{color:var(--acc);font-weight:700}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;counter-reset:f}
+.flow div{background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:14px;position:relative}
+.flow div.bad{border-color:var(--acc);box-shadow:inset 4px 0 0 var(--acc)}
+.flow small{display:block;color:var(--mut);font-size:13px;margin-top:4px}
+.flow em{display:block;color:var(--acc);font-style:normal;font-size:13px;margin-top:6px;font-weight:500}
+.tl{display:grid;gap:0;border-left:2px solid var(--line);margin-left:6px}
+.tl div{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:12px;padding:8px 0 8px 16px;position:relative}
+.tl div::before{content:"";position:absolute;left:-7px;top:15px;width:12px;height:12px;border-radius:50%;background:var(--line)}
+.tl div.hot::before{background:var(--acc)}
+.tl b{font-variant-numeric:tabular-nums}
+pre{background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:14px;font-size:13px;line-height:1.45;margin:0}
+.code{position:relative}
+.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:6px 14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:4px;font:inherit;font-size:13px;cursor:pointer}
+.copy:focus-visible{outline:2px solid var(--acc)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+ul.clean{padding-left:1.1em}ul.clean li{margin:.35em 0}
+footer{max-width:1240px;margin:0 auto;padding:28px 20px 48px;color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}.row{grid-template-columns:7em minmax(0,1fr) 3.8em}}
+@media(prefers-reduced-motion:no-preference){nav a{transition:border-color .15s}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header>
+  <p class="meta">Diagnóstico · 16/12/2026 · repositório <code>gerador_placas</code> em <code>cac0a4c</code> · nada foi alterado em código, servidor ou banco</p>
+  <h1>As lojas recebem etiquetas de gôndola repetidas, com preços antigos</h1>
+  <p class="lead">Cada troca de preço gera uma linha nova na origem, e a linha antiga nunca é encerrada. O job e o comando só verificam se <em>aquele ID</em> já foi impresso, então todas as versões de preço continuam pendentes para sempre. A lentidão é consequência do volume: nesse dia uma loja recebeu 7.093 linhas, quando o normal é de 200 a 600.</p>
+</header>
+
+<nav aria-label="Seções"><div class="scroll">
+  <a href="#conclusao">Conclusão</a><a href="#como">Como funciona</a><a href="#causa">Causa</a><a href="#lentidao">Lentidão</a><a href="#dia">Linha do tempo</a><a href="#achados">Outros achados</a><a href="#indices">Índices</a><a href="#decidir">Para decidir</a><a href="#aberto">Em aberto</a>
+</div></nav>
+
+<main>
+<section id="conclusao" style="border-top:0">
+  <div class="verdict">
+    <div>
+      <h2>O que a loja 8 recebeu às 08:45</h2>
+      <p>7.093 linhas impressas pela execução das 08:45, separadas pela consulta 12.1:</p>
+      <div class="rows" id="mix"></div>
+      <p class="meta">"Mesma placa" = mesmo produto, template, tipo e preço promocional. Na gôndola o preço promocional é nulo, então a comparação com o que já tinha sido impresso antes não é contada; o número de repetidas é um mínimo.</p>
+      <div class="figs">
+        <div><b class="acc">93%</b><span>do volume é etiqueta de gôndola</span></div>
+        <div><b>~37%</b><span>linhas com mais de 30 dias, nunca impressas</span></div>
+        <div><b>200–600</b><span>linhas por loja num dia normal (14 e 15/12)</span></div>
+        <div><b>1 hora</b><span>só a loja 4, na execução das 08:45</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Um produto, sete etiquetas</h2>
+      <p>Produto 1030335, template 95, loja 8. Cada linha é uma troca de preço registrada na origem; nenhuma das antigas foi encerrada.</p>
+      <div class="prices" id="prices"></div>
+      <p class="meta">Só a última (55,90) é válida. Preço divergente na gôndola é risco para a loja: o cliente tem direito ao menor preço exibido.</p>
+      <h3>O que fazer agora</h3>
+      <ul class="clean">
+        <li><b>Avisar as lojas 4 a 34</b> (e as que a execução das 12:00 alcançou) para não usar as etiquetas de gôndola recebidas em 16/12 sem conferir o preço.</li>
+        <li><b>Manter o comando pausado</b> até a regra de "última linha por placa" existir, ou rodá-lo só para placas promocionais.</li>
+        <li><b>Combinar quem mexe onde</b>: em 16/12 houve uma execução manual (08:22), uma alteração no job (09:08) e duas recargas manuais do controle (11:4x e 11:54).</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="como">
+  <h2>Como funciona hoje</h2>
+  <p>Três peças, e só a última está no repositório. As caixas em vermelho são onde o problema acontece.</p>
+  <div class="flow" id="flow"></div>
+  <h3>Onde fica cada peça</h3>
+  <table class="stack">
+    <thead><tr><th>Peça</th><th>Onde</th><th>Quando</th></tr></thead>
+    <tbody>
+      <tr><td>Job "PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS"</td><td>SQL Agent, banco <code>PBS_PROMOFARMA_DADOS</code></td><td>a cada 30 min, 07:00–23:59 (34×/dia)</td></tr>
+      <tr><td><code>gerador-placas-recover.timer</code> → <code>/usr/local/bin/recuperar-produtos.sh</code></td><td>systemd no <code>srv-ubuntu</code> (fora do repositório)</td><td>07:00, 08:45, 12:00, 15:00, 18:00, 22:00</td></tr>
+      <tr><td><code>php artisan products:recover --loja=N --agrupar --paralelo=1</code></td><td>container <code>gerador_placas_php</code></td><td>uma execução por loja, de 1 a 110, em sequência</td></tr>
+      <tr><td>Histórico do que foi gerado</td><td>banco <code>promofarma_api</code> (<code>REQUISICOES_GERADOR_PLACAS*</code>)</td><td>a cada PDF</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="causa">
+  <h2>A duplicação vem de etiquetas de gôndola que nunca expiram</h2>
+  <div class="two">
+    <div>
+      <h3>O mecanismo</h3>
+      <ol>
+        <li>O passo 1 do job cria um lote de etiquetas de gôndola por loja <b>sempre que o preço de um produto muda</b>. O passo 3 grava uma linha por produto na <code>ETIQUETA_PLACAS_RESULTADO</code>, com <code>ID</code> novo. Até aqui está correto.</li>
+        <li>Etiqueta de gôndola <b>não tem <code>DATA_INICIAL</code>/<code>DATA_FINAL</code></b>. A regra de elegibilidade, a mesma no job e no comando, aceita gôndola sempre.</li>
+        <li>Quando o preço muda de novo, a linha anterior <b>não é encerrada nem marcada como substituída</b>.</li>
+        <li>O passo 4 do job (criado em 15/12) copia para o controle toda linha elegível que <b>nunca foi impressa por aquele ID</b>, <b>sem janela de data</b>. Na loja 8 vieram linhas de 01/10 até 16/12.</li>
+        <li>O comando também só compara por <code>ID</code> e imprime tudo. Nenhuma peça compara por placa (loja + produto + template).</li>
+      </ol>
+    </div>
+    <div>
+      <h3>Provas (consultas de 16/12)</h3>
+      <table class="stack">
+        <thead><tr><th>Evidência</th><th>Resultado</th></tr></thead>
+        <tbody>
+          <tr><td>Elegíveis × impressos às 08:45 (lojas 6, 8, 9, 10, 30)</td><td>batem exatamente: nada foi descartado</td></tr>
+          <tr><td>IDs impressos na loja 8 existem na origem?</td><td>todos (7.093), criados de 01/10 a 16/12</td></tr>
+          <tr><td>Mesma placa com vários IDs, últimos 30 dias</td><td>450–800 IDs extras por loja, até 6 por placa</td></tr>
+          <tr><td>Exemplos (loja 8)</td><td>1029825: 6 linhas · 1030335: 7 · 1033317: 6, cada uma com outro preço</td></tr>
+          <tr><td>Mesmo ID impresso mais de uma vez</td><td>residual (dezenas por loja em 15 dias)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="lentidao">
+  <h2>A lentidão é volume, não banco</h2>
+  <div class="two">
+    <div>
+      <ul class="clean">
+        <li><b>Volume artificial.</b> A loja 8 tinha cerca de 500 linhas legítimas e recebeu 7.093. A loja 4 levou 1 hora sozinha.</li>
+        <li><b>Download de imagens.</b> Uma chamada à API de templates por etiqueta distinta. O cache é apagado no fim de cada execução, e o script roda <b>uma execução por loja</b>: nenhuma loja aproveita as imagens da anterior.</li>
+        <li><b>Sem paralelismo.</b> O script chama com <code>--paralelo=1</code>, loja a loja. As otimizações do comando (duas fases, cache compartilhado, lojas em paralelo) ficam anuladas.</li>
+        <li><b>07:00 inútil.</b> O comando dispara junto com o ciclo mais pesado do job (passo 1 de até 17 min) e lê o controle antes da carga do dia (~07:21). As 110 lojas saem com 0 imagens.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Tempo por etapa</h3>
+      <div class="rows" id="tempo"></div>
+      <p class="meta">Banco: a consulta de produtos leva 0,3 s; o passo 4 inteiro, de 1 s a 2 min; a tabela de produtos gerados tem 19 MB.</p>
+    </div>
+  </div>
+</section>
+
+<section id="dia">
+  <h2>16/12, hora a hora</h2>
+  <div class="tl" id="tl"></div>
+</section>
+
+<section id="achados">
+  <h2>Outros achados</h2>
+  <table class="stack">
+    <thead><tr><th>Onde</th><th>O quê</th><th>Efeito</th></tr></thead>
+    <tbody>
+      <tr><td><code>RecoversPdfData.php</code></td><td>Junção de <code>ETIQUETA_PLACAS_RESULTADO_ID</code> com <code>IMPRESSAO_ETIQUETA_PLACA</code>, que é o <b>número do lote</b>, e não com <code>ID</code>. O commit <code>57ccb2d</code> corrigiu isso em outra junção do mesmo arquivo.</td><td>Reimpressão (<code>recoverPdf</code>, <code>recoverPdfTemplate</code>, <code>recoverFamilias</code>) pode trazer produtos errados ou repetidos, e varre 367 MB por chamada</td></tr>
+      <tr><td>Passo 4 do job</td><td><code>DELETE</code> + <code>INSERT</code> sem transação, a cada 30 min</td><td>uma loja que lê nesse intervalo vê o controle pela metade</td></tr>
+      <tr><td>Passo 4 do job</td><td><code>LEFT JOIN PRODUTOS_PARAMETROS_EMPRESAS</code> não usado; <code>CAST</code> em colunas que já são <code>date</code></td><td>custo à toa; impede índice</td></tr>
+      <tr><td>Passo 2 do job</td><td>comentado</td><td>roda 34×/dia sem fazer nada</td></tr>
+      <tr><td>Procedure do passo 1</td><td>linhas entram com <code>MOVIMENTO = VALIDADE_DE</code> do encarte, mas o lote só sai para <code>MOVIMENTO = hoje</code></td><td>encarte com data passada nunca vira etiqueta (confirmar com o negócio)</td></tr>
+      <tr><td>Procedure do passo 1</td><td>e-mail para as lojas desligado desde 01/12</td><td>a notificação depende só do comando</td></tr>
+      <tr><td><code>RequestLogger</code></td><td>transação aberta na conexão <code>sqlsrv</code>, gravação em <code>sqlsrv_secondary</code></td><td>na prática não há transação; falha no meio deixa a requisição pela metade</td></tr>
+      <tr><td><code>routes/api.php</code></td><td>rotas sem o middleware <code>TokenAuth</code>; <code>api/print</code> aponta para um método que não existe</td><td>qualquer um na rede chama a API; <code>print</code> dá erro 500</td></tr>
+      <tr><td>Comando</td><td>sem trava de execução única</td><td>uma execução manual pode rodar junto com o timer</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="indices">
+  <h2>Índices: só chave primária nas tabelas do gerador</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Tabela</th><th>Linhas</th><th>MB</th><th>Índices</th><th>Leituras desde o restart</th></tr></thead>
+    <tbody id="idx"></tbody>
+  </table>
+  </div>
+  <p>Não é a causa da lentidão (as tabelas são pequenas), mas toda busca por coluna que não seja a chave lê a tabela inteira, e a tabela de produtos gerados cresceu ~150 mil linhas em 16/12. Proposta para o <code>promofarma_api</code>, a rodar <b>fora do horário do job (00:00–06:50)</b> e com o "pode" de quem responde pelo banco. Os índices da origem ficam para depois da correção da regra.</p>
+  <div class="code">
+<button class="copy" type="button" data-for="ddl">Copiar</button>
+<pre id="ddl">USE promofarma_api;
+
+CREATE NONCLUSTERED INDEX IX_RGPP_ETIQUETA_RESULTADO_ID
+    ON dbo.REQUISICOES_GERADOR_PLACAS_PRODUTOS (ETIQUETA_PLACAS_RESULTADO_ID)
+    INCLUDE (REQUISICAO_GERADOR_PLACAS);
+
+CREATE NONCLUSTERED INDEX IX_RGPP_REQUISICAO
+    ON dbo.REQUISICOES_GERADOR_PLACAS_PRODUTOS (REQUISICAO_GERADOR_PLACAS)
+    INCLUDE (ETIQUETA_PLACAS_RESULTADO_ID, PRODUTO, FAMILIA);
+
+CREATE NONCLUSTERED INDEX IX_RGP_LOJA_DATA
+    ON dbo.REQUISICOES_GERADOR_PLACAS (LOJA, DATA_REQUISICAO)
+    INCLUDE (ORIGEM_IMPRESSAO, TEMPLATE_ID, DOWNLOAD_REALIZADO);
+
+CREATE NONCLUSTERED INDEX IX_RGPC_REQUISICAO
+    ON dbo.REQUISICOES_GERADOR_PLACA_CAMINHOS (REQUISICAO_GERADOR_PLACAS)
+    INCLUDE (CAMINHO);
+
+CREATE NONCLUSTERED INDEX IX_RGPC_CAMINHO
+    ON dbo.REQUISICOES_GERADOR_PLACA_CAMINHOS (CAMINHO);</pre>
+  </div>
+  <p class="meta">Validação: com <code>SET STATISTICS IO ON</code>, as leituras lógicas de <code>REQUISICOES_GERADOR_PLACAS_PRODUTOS</code> na consulta "já gerado?" devem cair de "a tabela inteira" para poucas dezenas de páginas, com <em>Index Seek</em> no plano. Na tabela <code>PRODUTOS_PARAMETROS_EMPRESAS</code> (ERP, fora do escopo) há índices duplicados com a mesma chave; vale avisar o DBA.</p>
+</section>
+
+<section id="decidir">
+  <h2>Para decidir</h2>
+  <table class="stack">
+    <thead><tr><th>#</th><th>Proposta</th><th>Resolve</th><th>Onde</th></tr></thead>
+    <tbody id="dec"></tbody>
+  </table>
+</section>
+
+<section id="aberto">
+  <h2>Em aberto</h2>
+  <ul class="clean">
+    <li>O que mudou no job às 09:08 de 16/12? O SQL Server não guarda a versão anterior.</li>
+    <li>Quem rodou o comando à mão às 08:22, e quem esvaziou e recarregou o controle às 11:4x e às 11:54?</li>
+    <li>Por que tantas linhas antigas de gôndola nunca foram impressas no dia delas (comando falhando no fim de novembro? impressão manual por outro caminho?).</li>
+    <li>Até que loja a execução das 12:00 chegou, e quais lojas foram notificadas.</li>
+    <li>O código das procedures de resultado chamadas pelo passo 3 (<code>PROC_RRESULTADOS_ETIQUETAS_GONDULAS</code> e outras) ainda não foi lido.</li>
+    <li>Regra de negócio: encarte com <code>VALIDADE_DE</code> no passado deve gerar etiqueta?</li>
+  </ul>
+  <h3>Descartado durante o diagnóstico</h3>
+  <ul class="clean">
+    <li>Formato de data (as colunas são <code>date</code> e <code>time</code>; as comparações funcionam).</li>
+    <li>ID trocado pelo job (os IDs do controle são os originais da origem).</li>
+    <li>O <code>JOIN</code> com <code>PRODUTOS_PARAMETROS_EMPRESAS</code> multiplicando linhas (há índice único em produto + empresa).</li>
+    <li>Banco como gargalo (consultas de décimos de segundo; tabelas pequenas).</li>
+  </ul>
+</section>
+</main>
+
+<footer>Fontes: leitura do código em <code>cac0a4c</code>; consultas de leitura rodadas no SSMS em 16/12/2026 nos bancos <code>PBS_PROMOFARMA_DADOS</code>, <code>promofarma_api</code> e <code>msdb</code>; <code>systemctl</code> e <code>journalctl</code> no <code>srv-ubuntu</code>. O registro completo, com todas as consultas, está em <code>docs/diagnostico-duplicacao-e-lentidao.md</code> no repositório.</footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const mix=[["Gôndola, 1ª linha da placa",4665,""],["Gôndola, repetida no lote",1926,""],["Promo começa hoje",139,"n"],["Promo antiga",363,"n"]];
+const max=7093;
+$('#mix').innerHTML=mix.map(([l,v,c])=>`<div class="row"><span>${l}</span><div class="bar"><i class="${c}" style="width:${(v/max*100).toFixed(1)}%"></i></div><b>${v.toLocaleString('pt-BR')}</b></div>`).join('');
+
+const pr=[["01/10","49,90"],["01/11","52,90"],["16/11","50,90"],["23/11","48,90"],["27/11","46,90"],["30/11","44,90"],["01/12","55,90"]];
+$('#prices').innerHTML=pr.map(([d,p],i)=>`<div class="tag${i==pr.length-1?' ok':''}"><span class="meta">${d}</span>${i==pr.length-1?`<b>R$ ${p}</b>`:`<b><s>R$ ${p}</s></b>`}</div>`).join('');
+
+const flow=[
+ ["Passo 1 do job","troca de preço de hoje → lote de etiquetas por loja","",""],
+ ["Passo 3 do job","lote → uma linha por produto em ETIQUETA_PLACAS_RESULTADO, com ID novo","linha antiga da mesma placa não é encerrada","bad"],
+ ["Passo 4 do job","apaga e recarrega o controle com tudo o que nunca foi impresso por aquele ID","sem janela de data, sem 'última linha', sem transação","bad"],
+ ["Timer + script","110 execuções do comando, uma loja por vez, 6×/dia","07:00 roda antes da carga; sem cache entre lojas","bad"],
+ ["products:recover","baixa imagens, monta PDFs, grava o histórico, notifica a loja","compara só por ID","bad"],
+ ["Loja","recebe a notificação com os PDFs","etiquetas repetidas com preços antigos","bad"]];
+$('#flow').innerHTML=flow.map(([t,d,e,c])=>`<div class="${c}"><b>${t}</b><small>${d}</small>${e?`<em>${e}</em>`:''}</div>`).join('');
+
+const tempo=[["Loja 4 sozinha",60,"60 min"],["PDFs das 86 lojas (08:22)",20,"20 min"],["Cada loja depois da 4",3.5,"3,5 min"],["Passo 4 do job",2,"≤ 2 min"]];
+$('#tempo').innerHTML=tempo.map(([l,v,t])=>`<div class="row"><span>${l}</span><div class="bar"><i style="width:${(v/60*100).toFixed(1)}%"></i></div><b>${t}</b></div>`).join('');
+
+const tl=[
+ ["07:00","Timer dispara; job começa o ciclo mais pesado do dia. As 110 lojas rodam com 0 imagens.",""],
+ ["07:21","Passo 4 recarrega o controle com os pendentes de hoje.",""],
+ ["08:22–08:42","Execução manual: ~1.000 linhas por loja nas 86 lojas.","hot"],
+ ["08:45","Timer dispara de novo.",""],
+ ["09:08","Alguém altera o job.","hot"],
+ ["09:12–10:12","Loja 4: 8.510 linhas em 1 hora.","hot"],
+ ["10:15–11:38","Lojas 6 a 34, ~3,5 min cada, 4.000–7.000 linhas cada, notificadas uma a uma.","hot"],
+ ["11:4x","O controle é esvaziado à mão; as lojas 35–110 dessa execução saem vazias.","hot"],
+ ["11:54–12:01","O controle é recarregado à mão: 380.396 linhas.","hot"],
+ ["12:00","Timer dispara; às 12:12 estava na loja 44, lendo essa recarga.","hot"]];
+$('#tl').innerHTML=tl.map(([h,t,c])=>`<div class="${c}"><b>${h}</b><span>${t}</span></div>`).join('');
+
+const idx=[["REQUISICOES_GERADOR_PLACAS_PRODUTOS","218.877","19","só a PK","0 seeks · 31.542 varreduras"],["REQUISICOES_GERADOR_PLACAS","10.047","2","só a PK","34.522 seeks · 11.113 varreduras"],["REQUISICOES_GERADOR_PLACA_CAMINHOS","10.564","1","só a PK","0 seeks · 7.845 varreduras"],["LOG_IMPRESSOES_PLACAS","10.625","600","só a PK","quase só escrita"],["ETIQUETA_PLACAS_RESULTADO","793.624","367","só a PK (ID)","15.829 seeks · 31.546 varreduras"],["ETIQUETA_PLACAS_RESULTADO_CONTROLE","0 (às 12:15)","358","só a PK","0 seeks · 13.727 varreduras"]];
+$('#idx').innerHTML=idx.map(r=>`<tr>${r.map((c,i)=>`<td>${i?c:`<code>${c}</code>`}</td>`).join('')}</tr>`).join('');
+
+const dec=[
+ ["Gôndola: considerar só a linha mais recente de cada loja + produto + template","duplicação e preço antigo","passo 4 do job e comando"],
+ ["Encerrar na origem a linha de gôndola substituída (data de fim ou status)","qualquer consumidor deixa de ver a antiga","procedures do job"],
+ ["Janela de data pela origem (E.CRIADO_EM) e comparação de datas sem CAST","volume e índice","passo 4 do job"],
+ ["Checagem 'já impresso' por placa (loja + produto + template + preço), não só por ID","duplicação","comando e passo 4"],
+ ["DELETE + INSERT do controle numa transação (ou tabela de apoio e troca)","leitura pela metade","passo 4 do job"],
+ ["Trava de execução única no comando, inclusive contra docker exec manual","execuções sobrepostas","comando"],
+ ["Script do timer: todas as lojas numa execução (--loja=1,2,…) com --paralelo maior; cache de imagens persistente","lentidão","script do timer e comando"],
+ ["Tirar o disparo das 07:00 ou levá-lo para depois do 1º ciclo do job; demais disparos depois de um ciclo terminar (:10 ou :40)","execução inútil e leitura no meio da carga","timer"],
+ ["Remover o passo 2 e o JOIN não usado do passo 4","limpeza","job"],
+ ["Corrigir a junção da reimpressão para ETIQUETA_PLACAS_RESULTADO.ID","reimpressão errada","RecoversPdfData.php"],
+ ["Índices no promofarma_api (seção Índices)","escala","banco"],
+ ["TokenAuth nas rotas api/*, rota print, transação na conexão certa","segurança e consistência","API"]];
+$('#dec').innerHTML=dec.map((r,i)=>`<tr><td>${i+1}</td>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('');
+
+document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',async()=>{
+  const t=document.getElementById(b.dataset.for).textContent;
+  try{await navigator.clipboard.writeText(t);b.textContent='Copiado'}catch(e){b.textContent='Selecione e copie'}
+  setTimeout(()=>b.textContent='Copiar',2000);
+}));
+}
+</script>
+</body>
+</html>

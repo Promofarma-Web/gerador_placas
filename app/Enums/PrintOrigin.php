@@ -7,4 +7,6 @@ enum PrintOrigin: string
 {
     case PADRAO = 'PADRAO';
     case COMANDO = 'COMANDO';
+    /** Liberação da fila (LiberarLoja); o valor gravado vem de config('gerador.origem_impressao') */
+    case FILA = 'FILA';
 }

@@ -40,6 +40,8 @@ return [
 
     'notification' => [
         'url' => env('NOTIFICATION_URL', 'http://notificacao_http:80/api/v1'),
+        // Segundos até desistir do envio; estourou, a notificação vira ENVIO_INCERTO na fila.
+        'timeout' => (int) env('NOTIFICATION_TIMEOUT', 30),
     ],
 
     // Origens que podem exibir o PDF de /visualizar dentro de um iframe (separadas por espaço).

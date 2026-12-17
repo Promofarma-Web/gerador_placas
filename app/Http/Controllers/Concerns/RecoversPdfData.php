@@ -25,7 +25,7 @@ trait RecoversPdfData
             )
             ->join(
                 'PBS_PROMOFARMA_DADOS.dbo.ETIQUETA_PLACAS_RESULTADO as C',
-                'C.IMPRESSAO_ETIQUETA_PLACA',
+                'C.ID',
                 '=',
                 'B.ETIQUETA_PLACAS_RESULTADO_ID',
             )
@@ -49,9 +49,8 @@ trait RecoversPdfData
                 $query->where('B.PROMOCAO', $request->promotion);
             })
             ->distinct()
-            ->tap(fn(Builder $query) => $this->selectPdfColumns($query));
+            ->tap(fn (Builder $query) => $this->selectPdfColumns($query));
     }
-
 
     private function groupPdfRowsByProduct(Collection $rows): Collection
     {
@@ -70,8 +69,8 @@ trait RecoversPdfData
                     'LOJA' => $first->LOJA,
                     'DESCRICAO_PROMOCAO' => $first->DESCRICAO_PROMOCAO,
                     'PRODUTOS' => $group
-                        ->filter(fn($row) => (int) $row->PRODUTO !== 0)
-                        ->unique(fn($row) => $row->PRODUTO . '|' . $row->DESCRICAO_REDUZIDA)
+                        ->filter(fn ($row) => (int) $row->PRODUTO !== 0)
+                        ->unique(fn ($row) => $row->PRODUTO.'|'.$row->DESCRICAO_REDUZIDA)
                         ->map(function ($row) {
                             return [
                                 'PRODUTO' => $row->PRODUTO,
@@ -80,8 +79,8 @@ trait RecoversPdfData
                         })
                         ->values(),
                     'FAMILIA' => $group
-                        ->filter(fn($row) => (int) $row->FAMILIA_PRODUTO !== 0)
-                        ->unique(fn($row) => $row->FAMILIA_PRODUTO . '|' . $row->FAMILIA_DESCRICAO)
+                        ->filter(fn ($row) => (int) $row->FAMILIA_PRODUTO !== 0)
+                        ->unique(fn ($row) => $row->FAMILIA_PRODUTO.'|'.$row->FAMILIA_DESCRICAO)
                         ->map(function ($row) {
                             return [
                                 'FAMILIA_PRODUTO' => $row->FAMILIA_PRODUTO,

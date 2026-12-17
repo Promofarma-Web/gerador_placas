@@ -14,6 +14,7 @@ final class NotifyStore
 {
     public function __construct(
         public readonly NotificationSender $sender,
+        private readonly PendingDownloadQuery $pendentes,
     ) {}
 
     public function handle(PaperGenerated $event): void
@@ -29,7 +30,7 @@ final class NotifyStore
                     'paths' => $event->paths,
                     'folhas' => NotificationPaperQuery::getPapersByRequest($event->logger),
                 ]],
-                'pendentes' => PendingDownloadQuery::getByStore((int) $event->logger->LOJA),
+                'pendentes' => $this->pendentes->getByStore((int) $event->logger->LOJA),
             ]),
         );
 

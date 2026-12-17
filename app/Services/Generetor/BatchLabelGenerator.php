@@ -11,7 +11,8 @@ use App\Services\Paper\PaperFactory;
 use App\Services\TemplatePlacas\GenerateImage;
 use Illuminate\Support\Collection;
 
-final class BatchLabelGenerator
+/** Não é final: os testes da fila trocam por um espião que confere a transação durante a geração */
+class BatchLabelGenerator
 {
     private const PER_PAPER = 300;
 
@@ -23,12 +24,11 @@ final class BatchLabelGenerator
     public function handle(RequestGeneratorImage $logger, Payload $payload, bool $isSend = false, ?int $perPaper = null, bool $notify = true): array
     {
 
-
         /** Print resolve via factory qual é tipo de papel será gerado */
         $print = PaperFactory::make($payload->type);
 
-        /** Chamada via api para template de placa devolve o base64 das imagens */
-        $results = $this->image->handle($payload);
+        /** Chamada via api para template de placa devolve o caminho dos JPEG no cache */
+        $results = $this->image->caminhos($payload);
 
         /** Faz nivelamento do array de produtos e quebra em 25 (50 items são 2 arrays com 25 produtos cada) */
         $chunks = $results->chunk($perPaper ?? self::PER_PAPER);
@@ -43,12 +43,11 @@ final class BatchLabelGenerator
         );
 
         $paths = $chunks
-            ->map(fn(Collection $items, int $key): string => $print->generate(
-                $items->toArray(),
+            ->map(fn (Collection $items, int $key): string => $print->generate(
+                $items->values()->all(),
                 $chunks->count() > 1 ? sprintf('%s-%d', $filename, $key + 1) : $filename,
             ))
             ->toArray();
-
 
         PaperGenerated::dispatchIf($isSend, $logger, $paths, $notify);
 

@@ -1,8 +1,8 @@
 {
   "meta": {
     "projeto": "gerador_placas",
-    "gerado_em": "2026-12-16T21:16:50",
-    "commit": "3c1b8db",
+    "gerado_em": "2026-12-17T08:58:09",
+    "commit": "538eecd",
     "branch": "feat/fila-gerador",
     "fonte": "código real + graphify (graphify-out/graph.json) + Floorplan (floorplan/architecture.json e descriptions/)"
   },
@@ -183,6 +183,10 @@
               "papel": "Faz os ajustes de partida da aplicação quando ela liga."
             },
             {
+              "arquivo": "app/Providers/GeradorServiceProvider.php",
+              "papel": "Define qual peça faz cada tarefa do gerador: a regra de liberação com a hora configurada e o envio do aviso pela intranet."
+            },
+            {
               "arquivo": "routes/console.php",
               "papel": "Define o que roda sozinho: o despachante a cada minuto, o vigia a cada 5 minutos e a limpeza diária."
             }
@@ -218,7 +222,7 @@
         {
           "id": "app.jobs",
           "nome": "Jobs da fila",
-          "resumo": "PrepararLote aquece as imagens de um lote; LiberarLoja monta os PDFs da loja e dispara o aviso.",
+          "resumo": "PrepararLote aquece as imagens de um lote; LiberarLoja só orquestra: retomada, reserva, montagem e conclusão (envio do aviso).",
           "arquivos": [
             {
               "arquivo": "app/Jobs/LiberarLoja.php",
@@ -279,7 +283,7 @@
         {
           "id": "motor.regras",
           "nome": "Regras da fila",
-          "resumo": "Quando cada loja pode ser liberada, consolidação da gôndola (só a placa mais recente), montagem por loja e envio seguro do aviso (sem duplicar).",
+          "resumo": "Regras centrais da fila: quando cada loja pode ser liberada, consolidação da gôndola (só a placa mais recente), reserva dos lotes, retomada e conclusão da liberação.",
           "arquivos": [
             {
               "arquivo": "app/Gerador/Consolidacao.php",
@@ -294,12 +298,20 @@
               "papel": "Converte datas e horas para o formato que o banco entende, evitando que dia e mês troquem de lugar."
             },
             {
-              "arquivo": "app/Gerador/EnvioNotificacao.php",
-              "papel": "É o único ponto que avisa a loja pela intranet: só envia em modo produção com a notificação ligada e nunca avisa duas vezes a mesma coisa."
+              "arquivo": "app/Gerador/FiltroLojaAtiva.php",
+              "papel": "Restringe a busca às lojas marcadas como ativas na fila, para o despacho e o vigia ignorarem lojas desligadas."
             },
             {
               "arquivo": "app/Gerador/Folhas.php",
               "papel": "Descobre, a partir dos produtos de um lote, o tipo de folha, a cor e se é promoção."
+            },
+            {
+              "arquivo": "app/Gerador/Liberacao/ConclusaoLiberacao.php",
+              "papel": "Encerra a liberação de uma loja depois do envio: marca o aviso e os lotes como enviados, ou devolve para nova tentativa se a loja recusou."
+            },
+            {
+              "arquivo": "app/Gerador/Liberacao/RetomadaLiberacao.php",
+              "papel": "Decide como continuar uma liberação interrompida: reenvia o aviso já pronto ou refaz a montagem, sem avisar a loja duas vezes."
             },
             {
               "arquivo": "app/Gerador/LinhaResultado.php",
@@ -328,6 +340,175 @@
             {
               "arquivo": "app/Gerador/RegraLiberacao.php",
               "papel": "Decide se um lote já pode ser liberado para a loja, de acordo com a hora de liberação dela e a janela do lote."
+            },
+            {
+              "arquivo": "app/Gerador/Reserva/ReservaLotes.php",
+              "papel": "Separa os lotes prontos de uma loja para uma liberação, de modo que duas execuções ao mesmo tempo não peguem os mesmos lotes."
+            },
+            {
+              "arquivo": "app/Gerador/SqlServer.php",
+              "papel": "Guarda o limite de itens por consulta do banco, para as listas longas serem divididas em blocos."
+            }
+          ]
+        },
+        {
+          "id": "motor.montagem",
+          "nome": "Montagem dos PDFs da loja",
+          "resumo": "Planeja e grava a montagem de uma loja. Produção e sombra são duas implementações da mesma interface: a sombra gera PDFs de conferência e nunca grava requisição nem avisa a loja.",
+          "arquivos": [
+            {
+              "arquivo": "app/Gerador/Montagem/FechamentoLotes.php",
+              "papel": "Dá o último passo da montagem: marca como substituídos ou sem itens os lotes que não geraram PDF e confirma que o aviso ainda pertence a esta execução."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/GeracaoProvisoria.php",
+              "papel": "Gera os PDFs de cada grupo numa pasta provisória, antes de existir o número da requisição, para não segurar o banco durante a geração."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/GondolaVigente.php",
+              "papel": "Consulta o preço de gôndola que a loja já recebeu, para a fila não repetir uma etiqueta igual."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/Gravacao.php",
+              "papel": "Define o que toda gravação faz: gerar os PDFs, gravar e fechar os lotes; produção e sombra seguem o mesmo contrato e nenhuma avisa a loja."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/GravacaoProducao.php",
+              "papel": "Gera os PDFs, grava as requisições de verdade e move os PDFs para a pasta final; se a gravação falhar, devolve os PDFs à pasta provisória."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/GravacaoSombra.php",
+              "papel": "Gera os PDFs só para conferência, numa pasta separada, sem registrar requisição nem avisar a loja."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/Gravacoes.php",
+              "papel": "Escolhe entre produção e sombra; só o modo produção grava de verdade, e qualquer dúvida cai na sombra, o lado seguro."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/GravadorRequisicoes.php",
+              "papel": "Grava as requisições de PDF no banco, move cada PDF para a pasta final com o nome definitivo e anota quais lotes saíram em cada requisição."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/GrupoRequisicao.php",
+              "papel": "Representa um grupo de linhas que vira um pedido de PDF, com os dados que o gerador precisa e os lotes que o compõem."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/MetricasMontagem.php",
+              "papel": "Guarda quantas imagens vieram da cópia salva ou do serviço de imagens e quantos PDFs saíram, para o registro de acompanhamento."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/Montagem.php",
+              "papel": "Entrega o que a montagem produziu, a lista de PDFs a avisar e os números dela, e diz se não sobrou nada para enviar."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/PdfsMovidos.php",
+              "papel": "Move os PDFs provisórios para a pasta final e lembra de cada um, para devolvê-los se a gravação for desfeita."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/PdfsProvisorios.php",
+              "papel": "Guarda onde ficaram os PDFs de um grupo enquanto esperam o número da requisição real."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/PlanejadorMontagem.php",
+              "papel": "Lê os produtos dos lotes reservados, consolida e separa o que vira PDF dos lotes que saem da fila sem PDF; só lê, não grava nada."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/PlanoMontagem.php",
+              "papel": "Reúne o que a montagem vai gravar: os grupos de PDF e os lotes substituídos ou sem itens."
+            },
+            {
+              "arquivo": "app/Gerador/Montagem/RegistroEnvio.php",
+              "papel": "Monta, para cada grupo, o registro com PDFs, tipos de folha e preços de gôndola que o envio do aviso recebe."
+            }
+          ]
+        },
+        {
+          "id": "motor.despacho",
+          "nome": "Despachante",
+          "resumo": "A cada minuto: encerra lojas inativas, manda preparar os lotes novos e libera as lojas cujo horário chegou.",
+          "arquivos": [
+            {
+              "arquivo": "app/Gerador/Despacho/Despachante.php",
+              "papel": "Coordena a rodada de cada minuto: encerra lojas inativas, manda preparar lotes novos e libera as lojas no horário."
+            },
+            {
+              "arquivo": "app/Gerador/Despacho/DespachoLiberacao.php",
+              "papel": "Escolhe as lojas cujo horário chegou, ou que ficaram a meio caminho ou com erro a reenviar, e manda liberar cada uma."
+            },
+            {
+              "arquivo": "app/Gerador/Despacho/DespachoPreparacao.php",
+              "papel": "Marca lotes novos ou com erro como em preparo e manda gerar os PDFs, sem nunca mandar o mesmo lote duas vezes."
+            },
+            {
+              "arquivo": "app/Gerador/Despacho/EncerramentoLojasInativas.php",
+              "papel": "Dá por encerrados, sem itens, os lotes esperando de lojas que foram desativadas, registrando o motivo."
+            },
+            {
+              "arquivo": "app/Gerador/Despacho/ResultadoDespacho.php",
+              "papel": "Guarda as contagens de uma rodada do despachante: lotes encerrados, lotes mandados preparar e lojas mandadas liberar."
+            }
+          ]
+        },
+        {
+          "id": "motor.vigia",
+          "nome": "Vigia (alertas)",
+          "resumo": "Verificações independentes que acham loja atrasada, lote travado, erro esgotado e ciclo atrasado, e o resumo da manhã.",
+          "arquivos": [
+            {
+              "arquivo": "app/Gerador/Vigia/Alerta.php",
+              "papel": "Guarda uma ocorrência achada pelo vigia: o que aconteceu, a loja e há quantos minutos."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/CicloAtrasado.php",
+              "papel": "Avisa quando o ERP ficou tempo demais sem terminar uma rodada de preparo, só dentro do horário em que ele deveria rodar."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/ContextoVigia.php",
+              "papel": "Reúne o que o vigia lê uma vez por rodada (hora atual, lojas ativas, lotes da noite) para todas as verificações usarem."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/ErroEsgotado.php",
+              "papel": "Avisa sobre lotes que deram erro e já gastaram todas as tentativas, então o sistema não tenta mais sozinho."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/LojaSemCadastro.php",
+              "papel": "Avisa sobre lotes esperando de uma loja que não está cadastrada na fila, o que impede o preparo e a liberação."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/LojasAtrasadas.php",
+              "papel": "Avisa quando uma loja ativa passou do horário de liberação mais a tolerância e ainda tem lote da noite sem ser liberado."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/LotesDaNoite.php",
+              "papel": "Separa, por loja, os lotes publicados desde a noite anterior até o horário de liberação de hoje, para conferir os atrasos."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/Minutos.php",
+              "papel": "Conta quantos minutos inteiros se passaram entre dois momentos, usado em todos os alertas do vigia."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/NotificacaoErroEsgotada.php",
+              "papel": "Avisa quando o aviso a uma loja falhou e ninguém mais vai reenviar: tentativas esgotadas ou sem lote reservado."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/NotificacoesAbertas.php",
+              "papel": "Avisa sobre avisos com envio incerto, montagem travada ou gerados só como sombra em modo produção, que pedem conferência."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/PreparandoDemorado.php",
+              "papel": "Avisa quando um lote está em preparo há mais tempo que o limite, sinal de que o trabalho pode ter travado."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/ResumoDaManha.php",
+              "papel": "Registra uma vez por dia quantas lojas receberam o aviso no horário e quais atrasaram, quando todas já foram resolvidas."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/Verificacao.php",
+              "papel": "Define o formato comum de cada checagem do vigia: só olha os dados e devolve alertas, sem alterar nada."
+            },
+            {
+              "arquivo": "app/Gerador/Vigia/Vigilancia.php",
+              "papel": "Roda todas as checagens a cada poucos minutos, grava um alerta no registro para cada problema e emite o resumo da manhã."
             }
           ]
         },
@@ -384,8 +565,24 @@
         {
           "id": "motor.aviso",
           "nome": "Envio do aviso",
-          "resumo": "Chama o serviço de notificação da intranet e separa recusa certa (4xx) de envio em dúvida (5xx/timeout).",
+          "resumo": "Envio do aviso à loja: interface do envio, implementação pela intranet, trava que impede avisar lojas fora de produção e o registro tipado de cada requisição. Separa recusa certa (4xx) de envio em dúvida (5xx/timeout).",
           "arquivos": [
+            {
+              "arquivo": "app/Gerador/Envio/EnvioNotificacao.php",
+              "papel": "É o único ponto que avisa a loja pela intranet: só envia em modo produção com a notificação ligada e nunca avisa duas vezes a mesma coisa."
+            },
+            {
+              "arquivo": "app/Gerador/Envio/EnvioNotificacaoIntranet.php",
+              "papel": "Envia o aviso à loja pela intranet, separando recusa certa, que pode ser repetida, de envio em dúvida, que não é reenviado sozinho."
+            },
+            {
+              "arquivo": "app/Gerador/Envio/RegistroRequisicao.php",
+              "papel": "Descreve uma requisição a avisar: número, PDFs, tipos de folha e preços de gôndola; é o que passa da montagem para o envio."
+            },
+            {
+              "arquivo": "app/Gerador/Envio/TravaNotificacao.php",
+              "papel": "Só deixa avisar a loja se o sistema estiver em modo produção e a notificação estiver ligada; faltando um dos dois, nada sai."
+            },
             {
               "arquivo": "app/Services/Notification/NotificationRejectedException.php",
               "papel": "Indica que a intranet recusou o aviso com certeza, então ele pode voltar para tentar de novo."
@@ -550,6 +747,10 @@
               "papel": "Gera as placas das lojas 1, 2, 3 e 5, duas lojas por vez; rodar à mão, com cuidado."
             },
             {
+              "arquivo": "scripts/sql-das-migrations.php",
+              "papel": "Gera o SQL das criações de tabelas sem conectar em banco algum, para conferir ou colar no SSMS."
+            },
+            {
               "arquivo": "scripts/testar.sh",
               "papel": "Roda todas as verificações automáticas dentro de um contêiner, instalando o que faltar."
             }
@@ -690,8 +891,12 @@
               "papel": "Faz uma checagem rápida, só de leitura, do estado do banco para apoiar as conferências da virada."
             },
             {
+              "arquivo": "database/sql/010_tabelas_gerador.migrations-pretend.sql",
+              "papel": "Mostra o SQL que as migrations executariam, gerado sem conectar em banco, para conferir contra o script 010."
+            },
+            {
               "arquivo": "database/sql/010_tabelas_gerador.sql",
-              "papel": "Cria as tabelas novas onde a fila guarda lojas, lotes e avisos, mais as da fila e do cache do sistema; só cria o que ainda não existe."
+              "papel": "Cria as tabelas da fila e as de tarefas e cópias salvas, só se ainda não existirem; é a versão para colar no SSMS das migrations, e pode rodar de novo."
             },
             {
               "arquivo": "database/sql/011_carga_lojas.sql",
@@ -738,7 +943,7 @@
         {
           "id": "dados.laravel",
           "nome": "Migrations e seeds",
-          "resumo": "Migrations padrão do Laravel (usuários, cache, fila) e fábricas.",
+          "resumo": "Migrations do Laravel: as padrão (usuários, cache, fila) e, em database/migrations/gerador, as tabelas da fila do gerador no promofarma_api.",
           "arquivos": [
             {
               "arquivo": "database/factories/UserFactory.php",
@@ -759,6 +964,14 @@
             {
               "arquivo": "database/migrations/2026_04_08_150354_create_personal_access_tokens_table.php",
               "papel": "Prepara o armazenamento das senhas de acesso de programas à aplicação."
+            },
+            {
+              "arquivo": "database/migrations/gerador/2026_12_16_000001_criar_tabelas_gerador.php",
+              "papel": "Cria as tabelas onde a fila guarda lojas, ciclos, avisos, lotes, preços de gôndola vigentes e requisições de cada lote."
+            },
+            {
+              "arquivo": "database/migrations/gerador/2026_12_16_000002_criar_tabelas_fila_e_cache_gerador.php",
+              "papel": "Cria, no banco secundário, o armazenamento das tarefas em segundo plano, das que falharam e das cópias salvas."
             },
             {
               "arquivo": "database/seeders/DatabaseSeeder.php",
@@ -785,8 +998,16 @@
               "papel": "Verifica os comandos que o agendador roda: preparar lotes, liberar lojas, vigiar atrasos e conferir o ciclo do ERP."
             },
             {
+              "arquivo": "tests/Feature/Gerador/DespachanteTest.php",
+              "papel": "Confere que a rodada do despachante devolve as contagens certas de lotes encerrados, preparados e lojas liberadas."
+            },
+            {
               "arquivo": "tests/Feature/Gerador/EnvioNotificacaoTest.php",
               "papel": "Garante que o aviso só sai com modo produção e a segunda chave ligada, e que falhas viram erro ou envio incerto sem duplicar."
+            },
+            {
+              "arquivo": "tests/Feature/Gerador/HtmlNotificacaoTest.php",
+              "papel": "Compara o aviso gerado para a loja com um modelo de texto salvo, para o conteúdo não mudar sem querer."
             },
             {
               "arquivo": "tests/Feature/Gerador/LiberarLojaTest.php",
@@ -797,8 +1018,16 @@
               "papel": "Confere que a busca devolve só os lotes certos de cada loja, na ordem e no estado esperados."
             },
             {
+              "arquivo": "tests/Feature/Gerador/MigrationsGeradorTest.php",
+              "papel": "Confere que as tabelas da fila são criadas só no banco certo, que repetir é seguro e que desfazer é bloqueado em produção."
+            },
+            {
               "arquivo": "tests/Feature/Gerador/PrepararLoteTest.php",
               "papel": "Verifica que um lote pendente vira PDFs prontos, ou fica sem itens ou com erro, sem tocar nos arquivos finais."
+            },
+            {
+              "arquivo": "tests/Feature/Gerador/Vigia/VerificacoesVigiaTest.php",
+              "papel": "Verifica isoladamente os alertas de preparo demorado e de ciclo atrasado, inclusive o horário em que o ERP deve rodar."
             },
             {
               "arquivo": "tests/Feature/GerarImagemApiTest.php",
@@ -807,6 +1036,10 @@
             {
               "arquivo": "tests/Feature/RecoverPdfJoinTest.php",
               "papel": "Verifica que a busca de PDFs por loja junta as requisições aos produtos certos, sem repetir nem perder linhas."
+            },
+            {
+              "arquivo": "tests/Feature/VisualizarPdfTest.php",
+              "papel": "Garante que o PDF abre na tela, não sai da pasta permitida, recusa outros arquivos e não usa o banco."
             },
             {
               "arquivo": "tests/Support/BancoGerador.php",
@@ -833,8 +1066,24 @@
               "papel": "Confere o cálculo de quantas folhas e de que tipo cada conjunto de placas exige."
             },
             {
+              "arquivo": "tests/Unit/Gerador/GeradorServiceProviderTest.php",
+              "papel": "Confere que o sistema liga as peças certas: o envio pela intranet, a janela da regra de liberação e a lista de PDFs."
+            },
+            {
               "arquivo": "tests/Unit/Gerador/LinhaResultadoTest.php",
               "papel": "Verifica como o resultado de cada item do lote é registrado: sucesso, falha ou sem dados."
+            },
+            {
+              "arquivo": "tests/Unit/Gerador/Montagem/GravacoesTest.php",
+              "papel": "Confere que o modo produção grava as requisições e que a sombra, ou modo ausente, nunca grava."
+            },
+            {
+              "arquivo": "tests/Unit/Gerador/Montagem/PdfsMovidosTest.php",
+              "papel": "Verifica que, ao desfazer, só voltam os PDFs que foram movidos, e que falha ao mover gera erro."
+            },
+            {
+              "arquivo": "tests/Unit/Gerador/Montagem/SemEnvioTest.php",
+              "papel": "Garante que a montagem do lote não conhece o envio de aviso e que a sombra não grava requisições."
             },
             {
               "arquivo": "tests/Unit/Gerador/PayloadBuilderTest.php",
@@ -855,6 +1104,14 @@
             {
               "arquivo": "tests/Unit/TemplatePlacas/GenerateImageTest.php",
               "papel": "Confere que a imagem de cada placa é pedida ao serviço de templates e montada com os dados e cores certos."
+            },
+            {
+              "arquivo": "tests/fixtures/html/notification-content.html",
+              "papel": "Exemplo do corpo do aviso de impressão com a lista de registros, usado como referência nos testes."
+            },
+            {
+              "arquivo": "tests/fixtures/html/notification-envio.html",
+              "papel": "Exemplo do aviso completo como é enviado à loja pela intranet, usado como referência nos testes."
             }
           ]
         }
@@ -868,12 +1125,12 @@
       "passos": [
         "Job do ERP (passo 1 procedure GERACAO_AUTOMATICA_ETIQUETAS_PLACAS_PROMOCIONAIS → PROC_TABELA_RESULTADO_NOTIFICACAO_PLACAS_INTRANET) grava ETIQUETA_PLACAS_RESULTADO",
         "Passo novo (database/sql/030) publica GERADOR_LOTES por (IMPRESSAO_ETIQUETA_PLACA, LOJA, ORIGEM, MODO)",
-        "schedule:work roda gerador:despachar a cada minuto (app/Console/Commands/Gerador/Despachar.php)",
+        "schedule:work roda gerador:despachar a cada minuto; o comando só chama App\\Gerador\\Despacho\\Despachante (encerra lojas inativas → despacha preparação → despacha liberação)",
         "PrepararLote aquece o cache de imagens (app/Services/TemplatePlacas/GenerateImage.php)",
-        "LiberarLoja no horário da loja (RegraLiberacao; HORA_LIBERACAO, padrão 07:00) reserva lotes (LotesLiberaveis) e monta (MontadorLoja)",
-        "Consolidador: gôndola fica com a última linha por PRODUTO+ID_TEMPLATE; pula preço igual a GERADOR_GONDOLA_VIGENTE",
-        "MontadorLoja gera PDFs fora da transação e grava REQUISICOES_* numa transação curta (só em PRODUCAO)",
-        "EnvioNotificacao: trava dupla + reserva atômica MONTANDO|ERRO→ENVIO_INCERTO e POST no notificacao_http"
+        "LiberarLoja (app/Jobs) só orquestra: RetomadaLiberacao (retoma notificação interrompida sem reenviar) → ReservaLotes (app/Gerador/Reserva) → MontadorLoja::montar → ConclusaoLiberacao",
+        "MontadorLoja: PlanejadorMontagem (Consolidador: gôndola só a placa mais recente, promoção só na vigência) → Gravacoes escolhe por Modo → GravacaoProducao (PDFs provisórios fora da transação, requisições + mover PDFs numa transação curta, devolve se falhar) ou GravacaoSombra (PDFs em sombra_dir, sem requisição)",
+        "ConclusaoLiberacao: VAZIA sem itens, ou envio pela interface App\\Gerador\\Envio\\EnvioNotificacao (EnvioNotificacaoIntranet), liberado só se TravaNotificacao::permite() e MODO=PRODUCAO",
+        "Vigia (gerador:vigia → App\\Gerador\\Vigia\\Vigilancia) roda 7 verificações independentes e o resumo da manhã"
       ]
     },
     {
@@ -922,7 +1179,7 @@
     "virada": "docs/runbook-gerador-fila.md"
   },
   "convencoes_e_armadilhas": [
-    "Nenhum caminho novo notifica loja sem GERADOR_MODO=producao E GERADOR_NOTIFICAR_LOJAS=true E notificação MODO=PRODUCAO (app/Gerador/EnvioNotificacao.php).",
+    "Nenhum caminho novo notifica loja sem GERADOR_MODO=producao E GERADOR_NOTIFICAR_LOJAS=true (App\\Gerador\\Envio\\TravaNotificacao) E notificação MODO=PRODUCAO; o envio fica só em App\\Gerador\\Envio\\EnvioNotificacaoIntranet.",
     "O caminho novo chama BatchLabelGenerator sempre com isSend=false e nunca dispara PaperGenerated/StorePapersGenerated: os listeners antigos notificam sem trava.",
     "ENVIO_INCERTO nunca é reenviado sozinho (só gerador:reenviar --confirmar); 4xx → ERRO (tenta de novo), 5xx/timeout/conexão → ENVIO_INCERTO; DESFEITA nunca é enviável.",
     "EnvioNotificacao::enviar roda fora de transação; MontadorLoja gera PDFs fora da transação (RCSI OFF bloqueia leitores).",
@@ -932,12 +1189,18 @@
     "Testes: SQLite em memória (tests/Support/BancoGerador.php) e Http::preventStrayRequests; GD só existe na imagem de produção.",
     "Scripts database/sql são rodados à mão no SSMS; 099b (remoções) só com ok do Lucas.",
     "AuthController grava APP_TOKEN no .env em tempo de execução (legado; não é segredo fixo, mas mexe no .env).",
-    "A API (routes/api.php) não tem middleware de autenticação aplicado: o TokenAuth existe mas nenhuma rota o usa (legado)."
+    "A API (routes/api.php) não tem middleware de autenticação aplicado: o TokenAuth existe mas nenhuma rota o usa (legado).",
+    "Padrão OO da fila (17/12/2026): comandos e jobs só orquestram; regra mora em app/Gerador/*. Dependências pelo construtor, ligadas em App\\Providers\\GeradorServiceProvider (interface EnvioNotificacao → EnvioNotificacaoIntranet; RegraLiberacao ← config gerador.janela_inicio). Classes final; objetos de valor final readonly.",
+    "Modo é polimórfico: App\\Gerador\\Montagem\\Gravacoes escolhe GravacaoProducao só para Modo::PRODUCAO; qualquer outro valor (inclusive nulo) cai em GravacaoSombra, que nunca grava REQUISICOES_* nem avisa loja (teste de comportamento em LiberarLojaTest).",
+    "Registro que vai ao envio é o VO App\\Gerador\\Envio\\RegistroRequisicao; a view notification-content continua recebendo array (toArray) porque é compartilhada com os listeners antigos. O HTML enviado tem snapshot em tests/fixtures/html/.",
+    "Tabelas da fila: fonte de verdade = migrations em database/migrations/gerador (conexão sqlsrv_secondary, fora do path padrão); deploy continua pelo SSMS com database/sql/010 (equivalente; SQL das migrations via scripts/sql-das-migrations.php sem conectar). down() bloqueado em produção.",
+    "Limite de parâmetros do SQL Server: blocos de App\\Gerador\\SqlServer::MAX_PARAMETROS_POR_BLOCO (2000).",
+    "Estado global conhecido: GeracaoProvisoria e GravacaoSombra trocam app()->usePublicPath() para o BatchLabelGenerator gravar em outra pasta; correção futura é o gerador receber a pasta de destino."
   ],
   "dependencias": {
-    "fonte": "graphify update . (1375 nós, 3078 arestas, 90 comunidades; 'Import Cycles: None detected') + varredura dos 'use App\\...' reais em app/ (graphify não resolve namespaces PHP entre arquivos) + composer.json/package.json",
+    "fonte": "graphify update . (1718 nós, 3822 arestas, 117 comunidades) + varredura dos 'use App\\...' e referências no mesmo namespace em app/ (comentários ignorados; graphify não resolve namespaces PHP entre arquivos) + composer.json/package.json",
     "grafo_interno": {
-      "arestas_entre_pastas": "contagem de arquivos que usam → usado; ver mermaid",
+      "arestas_entre_pastas": "contagem de arquivos que usam → usado; ver mermaid (app/Gerador separado por subpasta)",
       "ciclos": [
         {
           "tipo": "arquivo",
@@ -945,62 +1208,78 @@
             "app/Models/DailyProductsControl.php",
             "app/Query/DailyProductsQuery.php"
           ],
-          "motivo": "o modelo chama a consulta e a consulta usa o modelo (caminho antigo do timer)"
+          "motivo": "legado do timer: o modelo chama a consulta e a consulta usa o modelo"
         },
         {
           "tipo": "arquivo",
           "itens": [
             "app/Models/DailyProducts.php",
-            "app/Query/DailyProductsQuery.php"
+            "app/Query/TypePages.php"
           ],
-          "motivo": "mesmo par, modelo antigo; DailyProducts também usa App\\Query\\TypePages"
+          "motivo": "legado do timer"
+        },
+        {
+          "tipo": "arquivo",
+          "itens": [
+            "app/Models/RequestGeneratorImage.php",
+            "app/Models/RequestGeneratorImageProduct.php",
+            "app/Models/RequestGeneretorPath.php"
+          ],
+          "motivo": "relações Eloquent de ida e volta (hasMany/belongsTo) — esperado, não é problema"
         },
         {
           "tipo": "pasta",
           "itens": [
-            "app/Gerador",
+            "app/Gerador/Envio",
             "app/Query"
           ],
-          "motivo": "EnvioNotificacao usa PendingDownloadQuery, que usa RegistrosNotificacao — ciclo só entre pastas, não entre arquivos"
+          "motivo": "EnvioNotificacaoIntranet usa PendingDownloadQuery, que devolve RegistroRequisicao (app/Gerador/Envio) — ciclo só entre pastas, não entre arquivos"
         }
       ],
       "hubs": [
         {
+          "modulo": "app/Models/Gerador/GeradorLote.php",
+          "usado_por": 21
+        },
+        {
+          "modulo": "app/Models/Gerador/GeradorNotificacao.php",
+          "usado_por": 19
+        },
+        {
+          "modulo": "app/Enums/Gerador/LoteStatus.php",
+          "usado_por": 18
+        },
+        {
+          "modulo": "app/Gerador/Montagem/Montagem.php",
+          "usado_por": 17
+        },
+        {
           "modulo": "app/Models/RequestGeneratorImage.php",
-          "usado_por": 15
+          "usado_por": 14
+        },
+        {
+          "modulo": "app/Enums/TypePages.php",
+          "usado_por": 14
         },
         {
           "modulo": "app/Http/Controllers/Controller.php",
           "usado_por": 14
         },
         {
-          "modulo": "app/Enums/TypePages.php",
-          "usado_por": 13
+          "modulo": "app/Gerador/Envio/RegistroRequisicao.php",
+          "usado_por": 11
         },
         {
-          "modulo": "app/Models/Gerador/GeradorLote.php",
-          "usado_por": 10
+          "modulo": "app/Enums/Gerador/NotificacaoStatus.php",
+          "usado_por": 11
         },
         {
-          "modulo": "app/Models/Gerador/GeradorNotificacao.php",
-          "usado_por": 9
-        },
-        {
-          "modulo": "app/Enums/Gerador/LoteStatus.php",
-          "usado_por": 8
-        },
-        {
-          "modulo": "app/Dto/Payload.php",
-          "usado_por": 7
+          "modulo": "app/Enums/Gerador/Modo.php",
+          "usado_por": 11
         }
       ],
       "hubs_graphify_god_nodes": [
-        "GeradorLote (44)",
-        "GeradorNotificacao (43)",
-        "NotificacaoStatus (42)",
-        "RequestGeneratorImage (33)",
-        "MontadorLoja (32)",
-        "Payload (31)"
+        "ver graphify-out/GRAPH_REPORT.md (commit 538eecd)"
       ],
       "orfaos": [
         {
@@ -1016,12 +1295,16 @@
           "situacao": "órfão real: nenhum uso"
         },
         {
-          "arquivo": "app/Console/Commands/**",
-          "situacao": "falso órfão: comandos são descobertos pelo Laravel e chamados pelo agendador/timer"
-        },
-        {
           "arquivo": "app/Listeners/*.php",
           "situacao": "falso órfão: descoberta automática de eventos do Laravel"
+        },
+        {
+          "arquivo": "app/Query/DownloadPdfQuery.php",
+          "situacao": "órfão real (código antigo): nenhum uso"
+        },
+        {
+          "arquivo": "app/Console/Commands/**",
+          "situacao": "falso órfão: comandos são descobertos pelo Laravel e chamados pelo agendador/timer"
         }
       ]
     },
@@ -1111,9 +1394,21 @@
       {
         "regra": "Services não deveria disparar Events",
         "status": "VIOLAÇÃO no legado: BatchLabelGenerator dispara PaperGenerated quando isSend=true (a fila nova sempre usa false)"
+      },
+      {
+        "regra": "app/Console/Commands/Gerador só chama serviços de app/Gerador (sem consulta própria)",
+        "status": "respeitada"
+      },
+      {
+        "regra": "app/Gerador/Montagem nunca usa app/Services/Notification (envio só em app/Gerador/Envio)",
+        "status": "respeitada"
+      },
+      {
+        "regra": "app/Gerador/Vigia e app/Gerador/Despacho nunca enviam aviso",
+        "status": "respeitada"
       }
     ],
-    "mermaid": "flowchart LR\n  subgraph Interface_API[\"Interface/API\"]\n    Http[\"app/Http (controllers)\"]\n    Rules[\"app/Rules\"]\n  end\n  subgraph Aplicacao[\"Aplicação\"]\n    Console[\"app/Console (comandos)\"]\n    Jobs[\"app/Jobs\"]\n    Listeners[\"app/Listeners (legado)\"]\n    Events[\"app/Events (legado)\"]\n  end\n  subgraph Motores\n    Gerador[\"app/Gerador (regras da fila)\"]\n    Services[\"app/Services (PDF, imagem, aviso, registro)\"]\n  end\n  subgraph Core\n    Enums[\"app/Enums\"]\n    Dto[\"app/Dto\"]\n  end\n  subgraph Dados\n    Models[\"app/Models\"]\n    Query[\"app/Query\"]\n    SQL[\"database/sql\"]\n  end\n  subgraph Externos\n    laravel[\"laravel/framework ^13\"]:::ext\n    fpdf[\"setasign/fpdf ^1.8\"]:::ext\n    dompdf[\"barryvdh/laravel-dompdf ^3.1\"]:::ext\n    sanctum[\"laravel/sanctum ^4.3\"]:::ext\n    sqlsrv[(\"SQL Server: ERP + promofarma_api\")]:::ext\n    tpl[\"API de templates (HTTP)\"]:::ext\n    intra[\"Notificação da intranet (HTTP)\"]:::ext\n  end\n  Console -->|7| Gerador\n  Console -->|3| Jobs\n  Console --> Events\n  Jobs -->|5| Gerador\n  Jobs --> Services\n  Gerador -->|4| Services\n  Gerador -->|19| Enums\n  Gerador -->|15| Models\n  Gerador -->|4| Dto\n  Gerador --> Query\n  Query --> Gerador\n  Http -->|7| Models\n  Http -->|3| Query\n  Http -->|2| Services\n  Listeners -->|4| Query\n  Listeners -->|3| Events\n  Listeners --> Services\n  Services -->|8| Dto\n  Services -->|6| Models\n  Services --> Events\n  Query -->|13| Models\n  Models -->|3| Query\n  Models -->|6| Enums\n  Rules --> Models\n  Services --> fpdf\n  Services --> dompdf\n  Services --> tpl\n  Services --> intra\n  Models --> sqlsrv\n  Query --> sqlsrv\n  SQL --> sqlsrv\n  Http --> laravel\n  Http --> sanctum\n  class Query,Models,Gerador ciclo;\n  classDef ext fill:#eef2ff,stroke:#6366f1,color:#1e1b4b;\n  classDef ciclo fill:#7f1d1d,stroke:#ef4444,color:#fff;\n  linkStyle 9,10,19,20,21 stroke:#ef4444,stroke-width:2px;"
+    "mermaid": "flowchart LR\n  subgraph Interface_API[\"Interface/API\"]\n    Http[\"app/Http (controllers)\"]\n    Rules[\"app/Rules\"]\n  end\n  subgraph Aplicacao[\"Aplicação\"]\n    Console[\"app/Console (comandos finos)\"]\n    Jobs[\"app/Jobs (só orquestram)\"]\n    Providers[\"app/Providers (GeradorServiceProvider)\"]\n    Listeners[\"app/Listeners (legado)\"]\n    Events[\"app/Events (legado)\"]\n  end\n  subgraph Motores\n    Despacho[\"app/Gerador/Despacho\"]\n    Vigia[\"app/Gerador/Vigia\"]\n    Liberacao[\"app/Gerador/Liberacao\"]\n    Reserva[\"app/Gerador/Reserva\"]\n    Montagem[\"app/Gerador/Montagem (Gravacao: produção | sombra)\"]\n    Envio[\"app/Gerador/Envio (interface + intranet + trava)\"]\n    Regras[\"app/Gerador (regras, consolidação)\"]\n    Services[\"app/Services (PDF, imagem, aviso, registro)\"]\n  end\n  subgraph Core\n    Enums[\"app/Enums\"]\n    Dto[\"app/Dto\"]\n  end\n  subgraph Dados\n    Models[\"app/Models\"]\n    Query[\"app/Query\"]\n    Mig[\"database/migrations/gerador\"]\n    SQL[\"database/sql\"]\n  end\n  subgraph Externos\n    laravel[\"laravel/framework ^13\"]:::ext\n    fpdf[\"setasign/fpdf ^1.8\"]:::ext\n    dompdf[\"barryvdh/laravel-dompdf ^3.1\"]:::ext\n    sanctum[\"laravel/sanctum ^4.3\"]:::ext\n    sqlsrv[(\"SQL Server: ERP + promofarma_api\")]:::ext\n    tpl[\"API de templates (HTTP)\"]:::ext\n    intra[\"Notificação da intranet (HTTP)\"]:::ext\n  end\n  Console --> Despacho\n  Console --> Vigia\n  Console -->|3| Envio\n  Console --> Events\n  Jobs -->|2| Liberacao\n  Jobs --> Reserva\n  Jobs -->|3| Regras\n  Providers -->|2| Envio\n  Providers --> Regras\n  Despacho -->|4| Regras\n  Despacho -->|2| Jobs\n  Vigia -->|12| Regras\n  Vigia --> Jobs\n  Liberacao -->|2| Montagem\n  Liberacao -->|2| Envio\n  Liberacao --> Reserva\n  Reserva -->|2| Regras\n  Regras -->|7| Montagem\n  Montagem -->|7| Regras\n  Montagem -->|4| Envio\n  Montagem -->|3| Services\n  Envio --> Query\n  Query --> Envio\n  Envio -->|3| Services\n  Regras -->|11| Enums\n  Regras -->|9| Models\n  Montagem -->|11| Models\n  Vigia -->|12| Models\n  Http -->|7| Models\n  Http -->|3| Query\n  Http -->|2| Services\n  Listeners -->|4| Query\n  Listeners -->|3| Events\n  Listeners -->|2| Services\n  Services -->|8| Dto\n  Services -->|5| Models\n  Services --> Events\n  Query -->|13| Models\n  Models -->|3| Query\n  Rules --> Models\n  Services --> fpdf\n  Services --> dompdf\n  Services --> tpl\n  Services --> intra\n  Models --> sqlsrv\n  Query --> sqlsrv\n  SQL --> sqlsrv\n  Mig --> sqlsrv\n  Http --> laravel\n  Http --> sanctum\n  class Query,Models,Envio ciclo;\n  classDef ext fill:#eef2ff,stroke:#6366f1,color:#1e1b4b;\n  classDef ciclo fill:#7f1d1d,stroke:#ef4444,color:#fff;\n  linkStyle 21,22,36,37,38 stroke:#ef4444,stroke-width:2px;"
   },
   "floorplan": {
     "blocos_de_topo": [
@@ -1124,7 +1419,8 @@
       "Core (tipos e enums)",
       "Infra (containers e config)",
       "Dados (modelos, consultas e SQL)",
-      "Testes"
+      "Testes",
+      "Unassigned"
     ],
     "externos": [
       "ERP (PBS_PROMOFARMA_DADOS)",
@@ -1141,6 +1437,16 @@
     ],
     "health_falso_positivo": [
       "'Chave secreta escrita em AuthController.php': falso positivo — o token é gerado com Str::random(80); não há segredo fixo. Achado real ao lado: o login regrava o .env em tempo de execução."
+    ],
+    "submodulos_motores": [
+      "Regras da fila",
+      "Montagem dos PDFs da loja",
+      "Despachante",
+      "Vigia (alertas)",
+      "Geração de PDF",
+      "Imagens dos templates",
+      "Envio do aviso",
+      "Registro de requisições"
     ]
   }
 }

@@ -855,7 +855,7 @@ class LiberarLojaTest extends TestCase
 
         // W1 termina normalmente: um envio só
         $montagem = $montador->montar($n1);
-        app(EnvioNotificacao::class)->enviar($n1->fresh(), $montagem['registros'], true);
+        app(EnvioNotificacao::class)->enviar($n1->fresh(), $montagem->registros, true);
 
         $this->assertCount(1, $this->envios());
         $this->assertSame(NotificacaoStatus::ENVIADA, $n1->fresh()->STATUS);
@@ -881,7 +881,7 @@ class LiberarLojaTest extends TestCase
 
         // W1 acorda: a montagem não confirma a posse e falha; o envio atrasado de n1 não sai
         try {
-            $registrosDeW1 = $montador->montar($n1)['registros'];
+            $registrosDeW1 = $montador->montar($n1)->registros;
             $this->fail('A montagem de uma notificação desfeita não pode ser confirmada.');
         } catch (\RuntimeException) {
         }

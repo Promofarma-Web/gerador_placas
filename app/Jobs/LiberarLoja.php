@@ -9,6 +9,7 @@ use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
 use App\Gerador\EnvioNotificacao;
 use App\Gerador\MontadorLoja;
+use App\Gerador\Montagem\MetricasMontagem;
 use App\Gerador\RegistrosNotificacao;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
@@ -106,17 +107,17 @@ class LiberarLoja implements ShouldBeUnique, ShouldQueue
             throw $e;
         }
 
-        if ($montagem['registros'] === []) {
+        if ($montagem->vazia()) {
             // Tudo substituído ou sem itens: nada a enviar
             GeradorNotificacao::query()
                 ->whereKey($n->NOTIFICACAO_ID)
                 ->where('STATUS', NotificacaoStatus::MONTANDO->value)
                 ->update(['STATUS' => NotificacaoStatus::VAZIA->value]);
         } else {
-            $this->enviar($envio, $n, $montagem['registros']);
+            $this->enviar($envio, $n, $montagem->registros);
         }
 
-        $this->registrar($n, $inicio, $montagem['metricas']);
+        $this->registrar($n, $inicio, $montagem->metricas);
     }
 
     /**
@@ -192,7 +193,7 @@ class LiberarLoja implements ShouldBeUnique, ShouldQueue
             // Reenvio sem remontar: os registros vêm do que já está gravado
             $inicio = hrtime(true);
             $this->enviar($envio, $n, $registros->daNotificacao($n));
-            $this->registrar($n, $inicio, ['imagens_cache' => 0, 'imagens_api' => 0, 'pdfs' => 0, 'ciclo_id' => null]);
+            $this->registrar($n, $inicio, MetricasMontagem::zeradas());
         }
 
         return true;
@@ -207,17 +208,17 @@ class LiberarLoja implements ShouldBeUnique, ShouldQueue
         $envio->enviar($n, $registros, $n->TIPO === NotificacaoTipo::MANHA);
     }
 
-    private function registrar(GeradorNotificacao $n, int $inicio, array $metricas): void
+    private function registrar(GeradorNotificacao $n, int $inicio, MetricasMontagem $metricas): void
     {
         Log::info('gerador.etapa', [
             'etapa' => 'liberar',
             'notificacao_id' => $n->NOTIFICACAO_ID,
             'loja' => $this->loja,
-            'ciclo_id' => $metricas['ciclo_id'],
+            'ciclo_id' => $metricas->cicloId,
             'duracao_ms' => (int) ((hrtime(true) - $inicio) / 1_000_000),
-            'imagens_cache' => $metricas['imagens_cache'],
-            'imagens_api' => $metricas['imagens_api'],
-            'pdfs' => $metricas['pdfs'],
+            'imagens_cache' => $metricas->imagensCache,
+            'imagens_api' => $metricas->imagensApi,
+            'pdfs' => $metricas->pdfs,
             'status' => GeradorNotificacao::query()->whereKey($n->NOTIFICACAO_ID)->value('STATUS'),
         ]);
     }

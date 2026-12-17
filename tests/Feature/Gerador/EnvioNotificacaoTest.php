@@ -23,6 +23,7 @@ use Illuminate\Support\Env;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\BancoGerador;
 use Tests\Support\Fabrica;
@@ -455,6 +456,27 @@ class EnvioNotificacaoTest extends TestCase
         // Retry do job: nada sai de novo
         app(EnvioNotificacao::class)->enviar(GeradorNotificacao::find($n->NOTIFICACAO_ID), $registros, true);
         Http::assertSentCount(1);
+    }
+
+    /**
+     * O HTML que sai para a loja (registros montados do banco + pendentes) é comparado com o gravado antes da
+     * refatoração dos registros: o nome do PDF (que leva data e NOTIFICACAO_ID) vira {PDF}.
+     */
+    public function test_html_enviado_a_loja_nao_muda(): void
+    {
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+        URL::forceRootUrl('http://gerador.test');
+        $this->ligarEnvio();
+        $n = $this->notificacaoMontada();
+        $pdf = RequestGeneratorImage::query()->value('PATH_PDF');
+        $pendente = Fabrica::resultado(['PRECO_VENDA' => 5.50, 'COR_PLANO_FUNDO' => 'FFFF00', 'TIPO_FOLHA' => 'A5']);
+        $this->requisicao(now()->subDay()->toDateString(), 'print-pendente.pdf', [$pendente]);
+
+        $this->enviar($n);
+
+        Http::assertSentCount(1);
+        $html = str_replace($pdf, '{PDF}', Http::recorded()->first()[0]['content']);
+        $this->assertSame(file_get_contents(base_path('tests/fixtures/html/notification-envio.html')), $html);
     }
 
     public function test_enviada_nao_reenvia(): void

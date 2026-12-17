@@ -7,7 +7,7 @@ namespace App\Jobs;
 use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
-use App\Gerador\EnvioNotificacao;
+use App\Gerador\Envio\EnviaNotificacao;
 use App\Gerador\MontadorLoja;
 use App\Gerador\Montagem\MetricasMontagem;
 use App\Gerador\RegistrosNotificacao;
@@ -85,7 +85,7 @@ class LiberarLoja implements ShouldBeUnique, ShouldQueue
         return config('gerador.backoff');
     }
 
-    public function handle(MontadorLoja $montador, EnvioNotificacao $envio, RegistrosNotificacao $registros): void
+    public function handle(MontadorLoja $montador, EnviaNotificacao $envio, RegistrosNotificacao $registros): void
     {
         if (! $this->retomar($montador, $envio, $registros)) {
             return;
@@ -126,7 +126,7 @@ class LiberarLoja implements ShouldBeUnique, ShouldQueue
      * A fila database reentrega um job ainda em execução depois do retry_after; desfazer a montagem
      * de um worker vivo abriria espaço para dois envios.
      */
-    private function retomar(MontadorLoja $montador, EnvioNotificacao $envio, RegistrosNotificacao $registros): bool
+    private function retomar(MontadorLoja $montador, EnviaNotificacao $envio, RegistrosNotificacao $registros): bool
     {
         $limite = CarbonImmutable::now()->subSeconds((int) config('gerador.job_timeout') + self::FOLGA_SEGUNDOS);
 
@@ -199,7 +199,7 @@ class LiberarLoja implements ShouldBeUnique, ShouldQueue
         return true;
     }
 
-    private function enviar(EnvioNotificacao $envio, GeradorNotificacao $n, array $registros): void
+    private function enviar(EnviaNotificacao $envio, GeradorNotificacao $n, array $registros): void
     {
         if (DB::connection('sqlsrv_secondary')->transactionLevel() > 0) {
             throw new LogicException('EnvioNotificacao::enviar não pode rodar dentro de uma transação');

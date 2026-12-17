@@ -21,8 +21,10 @@ use InvalidArgumentException;
  * de cada um. É a mesma leitura que a reserva do LiberarLoja usa e que o gerador:despachar usa para decidir
  * se despacha o job: a regra fica num lugar só.
  */
-class LotesLiberaveis
+final class LotesLiberaveis
 {
+    public function __construct(private readonly RegraLiberacao $regra) {}
+
     /** @return Collection<int, NotificacaoTipo> LOTE_ID => tipo, só dos lotes liberáveis do modo atual */
     public function daLoja(int $loja, CarbonImmutable $agora): Collection
     {
@@ -43,7 +45,6 @@ class LotesLiberaveis
     public function liberaveis(int $loja, CarbonImmutable $agora, string $hora, ?CarbonImmutable $fimCiclo): Collection
     {
         $agora = $agora->setTimezone((string) config('app.timezone'));
-        $regra = new RegraLiberacao((string) config('gerador.janela_inicio'));
 
         return GeradorLote::query()
             ->where('LOJA', $loja)
@@ -52,12 +53,12 @@ class LotesLiberaveis
             ->whereNull('NOTIFICACAO_ID')
             ->orderBy('LOTE_ID')
             ->get(['LOTE_ID', 'PUBLICADO_EM', 'PREPARADO_EM', 'LIBERAR_A_PARTIR'])
-            ->mapWithKeys(function (GeradorLote $lote) use ($regra, $hora, $fimCiclo, $agora): array {
+            ->mapWithKeys(function (GeradorLote $lote) use ($hora, $fimCiclo, $agora): array {
                 $publicado = $this->instante($lote->PUBLICADO_EM ?? $lote->PREPARADO_EM) ?? $agora;
                 $liberarAPartir = $this->instante($lote->LIBERAR_A_PARTIR) ?? $publicado;
 
-                return $regra->liberavel($publicado, $liberarAPartir, $hora, $fimCiclo, $agora)
-                    ? [(int) $lote->LOTE_ID => $regra->tipo($publicado, $hora, $agora)]
+                return $this->regra->liberavel($publicado, $liberarAPartir, $hora, $fimCiclo, $agora)
+                    ? [(int) $lote->LOTE_ID => $this->regra->tipo($publicado, $hora, $agora)]
                     : [];
             });
     }
@@ -78,7 +79,7 @@ class LotesLiberaveis
         $hora = is_string($hora) && trim($hora) !== '' ? trim($hora) : $padrao;
 
         try {
-            (new RegraLiberacao((string) config('gerador.janela_inicio')))->tipo($agora, $hora, $agora); // só valida H
+            $this->regra->tipo($agora, $hora, $agora); // só valida H
         } catch (InvalidArgumentException $e) {
             if (Cache::add('gerador:loja:hora_invalida:'.$loja.':'.$agora->format('YmdH'), true, 3600)) {
                 Log::error('gerador.loja.hora_invalida', ['loja' => $loja, 'hora' => $hora, 'padrao' => $padrao, 'erro' => $e->getMessage()]);

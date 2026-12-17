@@ -14,11 +14,12 @@ final class NotifyStoreGrouped
 {
     public function __construct(
         public readonly NotificationSender $sender,
+        private readonly PendingDownloadQuery $pendentes,
     ) {}
 
     public function handle(StorePapersGenerated $event): void
     {
-        $registros = array_map(fn(array $item): array => [
+        $registros = array_map(fn (array $item): array => [
             'paths' => $item['paths'],
             'folhas' => NotificationPaperQuery::getPapersByRequest($item['logger']),
         ], $event->items);
@@ -27,7 +28,7 @@ final class NotifyStoreGrouped
             store: $event->store,
             content: view('notification-content', [
                 'registros' => $registros,
-                'pendentes' => PendingDownloadQuery::getByStore($event->store),
+                'pendentes' => $this->pendentes->getByStore($event->store),
             ]),
         );
 

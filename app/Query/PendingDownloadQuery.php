@@ -7,14 +7,16 @@ namespace App\Query;
 use App\Gerador\RegistrosNotificacao;
 use App\Models\RequestGeneratorImage;
 
-class PendingDownloadQuery
+final class PendingDownloadQuery
 {
+    public function __construct(private readonly RegistrosNotificacao $registros) {}
+
     /**
      * Requisições da loja com PDF ainda não baixado nos últimos dias (exceto hoje), no mesmo formato de registros da notificação.
      * Número fixo de consultas: requisições, caminhos, produtos e um bloco de ETIQUETA_PLACAS_RESULTADO (antes, uma por requisição).
      * A sombra não grava REQUISICOES_*, por isso não há filtro de origem.
      */
-    public static function getByStore(int $store): array
+    public function getByStore(int $store): array
     {
         $requisicoes = RegistrosNotificacao::comRelacoes(RequestGeneratorImage::query())
             ->where('LOJA', $store)
@@ -24,6 +26,6 @@ class PendingDownloadQuery
             ->where('DATA_REQUISICAO', '<>', today()->toDateString())
             ->get();
 
-        return (new RegistrosNotificacao)->deRequisicoes($requisicoes);
+        return $this->registros->deRequisicoes($requisicoes);
     }
 }

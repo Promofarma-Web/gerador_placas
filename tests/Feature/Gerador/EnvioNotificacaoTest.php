@@ -508,7 +508,7 @@ class EnvioNotificacaoTest extends TestCase
             DB::listen(function () use (&$total) {
                 $total++;
             });
-            $pendentes = PendingDownloadQuery::getByStore(8);
+            $pendentes = app(PendingDownloadQuery::class)->getByStore(8);
 
             return [$total, $pendentes];
         };

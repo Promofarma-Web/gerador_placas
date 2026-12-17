@@ -8,6 +8,7 @@ use App\Dto\Notification;
 use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
+use App\Gerador\Envio\EnviaNotificacao;
 use App\Models\Gerador\GeradorGondolaVigente;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
@@ -28,7 +29,7 @@ use Throwable;
  * conferir se aceita chave de idempotência. Por isso 5xx, timeout e conexão viram ENVIO_INCERTO, sem reenvio
  * automático (spec 8.5, item 6); só a recusa 4xx volta para ERRO. O reenvio manual precisa voltar a notificação para ERRO antes de chamar enviar().
  */
-final class EnvioNotificacao
+final class EnvioNotificacao implements EnviaNotificacao
 {
     /** Só estes status podem ir para o serviço; ENVIADA, ENVIO_INCERTO, VAZIA, SOMBRA e DESFEITA nunca são enviados aqui */
     private const ENVIAVEIS = [NotificacaoStatus::MONTANDO, NotificacaoStatus::ERRO];
@@ -36,7 +37,10 @@ final class EnvioNotificacao
     /** Linhas por comando no upsert da gôndola: 6 colunas × 300 = 1.800 parâmetros (limite do SQL Server é 2.100) */
     private const BLOCO_UPSERT = 300;
 
-    public function __construct(private readonly NotificationSender $sender) {}
+    public function __construct(
+        private readonly NotificationSender $sender,
+        private readonly PendingDownloadQuery $pendentes,
+    ) {}
 
     /**
      * @param  GeradorNotificacao  $n  a notificação da loja, já com os lotes reservados (NOTIFICACAO_ID) em PREPARADO
@@ -96,7 +100,7 @@ final class EnvioNotificacao
             store: (int) $n->LOJA,
             content: view('notification-content', [
                 'registros' => $registros,
-                'pendentes' => $comPendentes ? PendingDownloadQuery::getByStore((int) $n->LOJA) : [],
+                'pendentes' => $comPendentes ? $this->pendentes->getByStore((int) $n->LOJA) : [],
             ]),
         );
         $payload = new Notification($base->title, $base->content->render(), $base->categoryId, $base->userId, $base->recipientIds);

@@ -36,8 +36,8 @@ class LotesLiberaveis
      * Mesma leitura de daLoja, com H e o fim do ciclo já calculados por quem chama (o despachante lê
      * GERADOR_LOJAS uma vez e o ciclo uma vez por H distinto). Uma consulta: os lotes da loja.
      *
-     * @param string               $hora     H já validado (horaValida)
-     * @param ?CarbonImmutable     $fimCiclo fimPrimeiroCicloAposH($hora, $agora)
+     * @param  string  $hora  H já validado (horaValida)
+     * @param  ?CarbonImmutable  $fimCiclo  fimPrimeiroCicloAposH($hora, $agora)
      * @return Collection<int, NotificacaoTipo>
      */
     public function liberaveis(int $loja, CarbonImmutable $agora, string $hora, ?CarbonImmutable $fimCiclo): Collection

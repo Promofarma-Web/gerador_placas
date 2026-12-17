@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Gerador;
 
+use App\Dto\Notification;
 use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
@@ -14,11 +15,15 @@ use App\Models\Gerador\GeradorNotificacao;
 use App\Models\RequestGeneratorImage;
 use App\Query\PendingDownloadQuery;
 use App\Services\Notification\NotificationRejectedException;
+use App\Services\Notification\NotificationSender;
+use App\Services\Notification\NotificationServerErrorException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Env;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\BancoGerador;
 use Tests\Support\Fabrica;
 use Tests\TestCase;
@@ -150,7 +155,7 @@ class EnvioNotificacaoTest extends TestCase
      * SOMBRA; notificar_lojas off/vazio/false/0 desliga. Nenhum chega ao serviço.
      * ('1' é aceito como true pelo filter_var de propósito; coberto no ConfigTest.)
      */
-    #[\PHPUnit\Framework\Attributes\DataProvider('chavesDoEnvQueNaoEnviam')]
+    #[DataProvider('chavesDoEnvQueNaoEnviam')]
     public function test_valores_do_env_fora_do_padrao_nunca_enviam(string $modo, string $notificar): void
     {
         Http::fake(['*' => Http::response(['id' => 1], 201)]);
@@ -179,7 +184,7 @@ class EnvioNotificacaoTest extends TestCase
     /** config('gerador.modo'/'gerador.notificar_lojas') como o config/gerador.php leria do .env */
     private function configDoEnv(string $modo, string $notificar): void
     {
-        $repo = \Illuminate\Support\Env::getRepository();
+        $repo = Env::getRepository();
         $antes = ['GERADOR_MODO' => $repo->get('GERADOR_MODO'), 'GERADOR_NOTIFICAR_LOJAS' => $repo->get('GERADOR_NOTIFICAR_LOJAS')];
         $repo->set('GERADOR_MODO', $modo);
         $repo->set('GERADOR_NOTIFICAR_LOJAS', $notificar);
@@ -291,7 +296,7 @@ class EnvioNotificacaoTest extends TestCase
     }
 
     /** 5xx: o serviço pode ter gravado antes de falhar (ex.: 504 do proxy). Fica ENVIO_INCERTO, nunca reenvia sozinho */
-    #[\PHPUnit\Framework\Attributes\DataProvider('respostas5xx')]
+    #[DataProvider('respostas5xx')]
     public function test_erro_5xx_vira_envio_incerto_sem_reenvio(int $status): void
     {
         Http::fake(['*' => Http::response(['erro' => 'falhou'], $status)]);
@@ -318,8 +323,8 @@ class EnvioNotificacaoTest extends TestCase
 
     public function test_sender_separa_4xx_de_5xx(): void
     {
-        $sender = app(\App\Services\Notification\NotificationSender::class);
-        $payload = \App\Dto\Notification::fromStore(8, view('notification-content', ['registros' => [], 'pendentes' => []]));
+        $sender = app(NotificationSender::class);
+        $payload = Notification::fromStore(8, view('notification-content', ['registros' => [], 'pendentes' => []]));
 
         Http::fake(['*' => Http::sequence()->push('não', 404)->push('caiu', 503)]);
         try {
@@ -334,7 +339,7 @@ class EnvioNotificacaoTest extends TestCase
             $this->fail('5xx precisa lançar exceção.');
         } catch (\RuntimeException $e) {
             $this->assertNotInstanceOf(NotificationRejectedException::class, $e, '5xx não é recusa definitiva');
-            $this->assertInstanceOf(\App\Services\Notification\NotificationServerErrorException::class, $e);
+            $this->assertInstanceOf(NotificationServerErrorException::class, $e);
             $this->assertSame(503, $e->status);
         }
     }
@@ -533,8 +538,8 @@ class EnvioNotificacaoTest extends TestCase
 
         Http::fake(['*' => Http::failedConnection('cURL error 28: timed out')]);
         $this->expectException(ConnectionException::class);
-        app(\App\Services\Notification\NotificationSender::class)->send(
-            \App\Dto\Notification::fromStore(8, view('notification-content', ['registros' => [], 'pendentes' => []])),
+        app(NotificationSender::class)->send(
+            Notification::fromStore(8, view('notification-content', ['registros' => [], 'pendentes' => []])),
         );
     }
 

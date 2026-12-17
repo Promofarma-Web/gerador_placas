@@ -12,22 +12,20 @@ use InvalidArgumentException;
 final readonly class Consolidacao
 {
     /**
-     * @param Collection<int, object>  $linhas      as linhas que vão para o PDF, na ordem de entrada
-     * `descartadas` é diagnóstico por ID de linha, não um complemento de `linhas`: um ID mantido em `linhas`
-     * pode aparecer também em `descartadas` como ID_REPETIDO, pela cópia duplicada dele.
-     *
-     * @param array<int, string>       $descartadas ID da linha => SUBSTITUIDA | PRECO_IGUAL | FORA_DE_VIGENCIA | ID_REPETIDO
+     * @param  Collection<int, object>  $linhas  as linhas que vão para o PDF, na ordem de entrada
+     *                                           `descartadas` é diagnóstico por ID de linha, não um complemento de `linhas`: um ID mantido em `linhas`
+     *                                           pode aparecer também em `descartadas` como ID_REPETIDO, pela cópia duplicada dele.
+     * @param  array<int, string>  $descartadas  ID da linha => SUBSTITUIDA | PRECO_IGUAL | FORA_DE_VIGENCIA | ID_REPETIDO
      */
     public function __construct(
         public Collection $linhas,
         public array $descartadas,
-    ) {
-    }
+    ) {}
 
     /**
      * Os LOTE_ID que não têm nenhuma linha nos PDFs: lote cujas linhas foram todas descartadas.
      *
-     * @param Collection<int, int|GeradorLote> $lotes ids dos lotes ou models GeradorLote
+     * @param  Collection<int, int|GeradorLote>  $lotes  ids dos lotes ou models GeradorLote
      * @return array<int, int>
      */
     public function lotesSubstituidos(Collection $lotes): array

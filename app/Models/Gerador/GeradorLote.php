@@ -2,10 +2,10 @@
 
 namespace App\Models\Gerador;
 
-use Illuminate\Database\Eloquent\Model;
 use App\Enums\Gerador\LoteOrigem;
 use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\Modo;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class GeradorLote extends Model

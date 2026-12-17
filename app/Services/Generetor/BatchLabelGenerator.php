@@ -24,7 +24,6 @@ class BatchLabelGenerator
     public function handle(RequestGeneratorImage $logger, Payload $payload, bool $isSend = false, ?int $perPaper = null, bool $notify = true): array
     {
 
-
         /** Print resolve via factory qual é tipo de papel será gerado */
         $print = PaperFactory::make($payload->type);
 
@@ -44,7 +43,7 @@ class BatchLabelGenerator
         );
 
         $paths = $chunks
-            ->map(fn(Collection $items, int $key): string => $print->generate(
+            ->map(fn (Collection $items, int $key): string => $print->generate(
                 $items->values()->all(),
                 $chunks->count() > 1 ? sprintf('%s-%d', $filename, $key + 1) : $filename,
             ))

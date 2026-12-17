@@ -14,7 +14,7 @@ final class PayloadBuilder
     /** Um grupo por template + loja + tipo, cada um vira uma requisição (e seus PDFs) */
     public function grupos(Collection $linhas): Collection
     {
-        return $linhas->groupBy(fn (object $linha): string => $linha->ID_TEMPLATE . '_' . $linha->LOJA . '_' . $linha->PROCFIT_TIPO);
+        return $linhas->groupBy(fn (object $linha): string => $linha->ID_TEMPLATE.'_'.$linha->LOJA.'_'.$linha->PROCFIT_TIPO);
     }
 
     public function payload(Collection $grupo): Payload

@@ -33,7 +33,7 @@ use Throwable;
  * MONTANDO sem requisições (worker morto na montagem) → desfaz a reserva (DESFEITA). ENVIO_INCERTO e DESFEITA nunca
  * são tocadas; ERRO é só a recusa definitiva do serviço (4xx), reenviável; 5xx fica ENVIO_INCERTO.
  */
-class LiberarLoja implements ShouldQueue, ShouldBeUnique
+class LiberarLoja implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 

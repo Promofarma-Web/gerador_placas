@@ -24,6 +24,6 @@ class PendingDownloadQuery
             ->where('DATA_REQUISICAO', '<>', today()->toDateString())
             ->get();
 
-        return (new RegistrosNotificacao())->deRequisicoes($requisicoes);
+        return (new RegistrosNotificacao)->deRequisicoes($requisicoes);
     }
 }

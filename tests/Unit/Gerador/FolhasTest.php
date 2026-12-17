@@ -46,8 +46,8 @@ class FolhasTest extends TestCase
 
         $this->assertGreaterThanOrEqual(3, $atual->count());
         $this->assertEquals(
-            $atual->sortBy(fn ($f) => $f['tipo_folha'] . $f['cor'] . $f['tipo'])->values()->all(),
-            $novo->sortBy(fn ($f) => $f['tipo_folha'] . $f['cor'] . $f['tipo'])->values()->all(),
+            $atual->sortBy(fn ($f) => $f['tipo_folha'].$f['cor'].$f['tipo'])->values()->all(),
+            $novo->sortBy(fn ($f) => $f['tipo_folha'].$f['cor'].$f['tipo'])->values()->all(),
         );
     }
 }

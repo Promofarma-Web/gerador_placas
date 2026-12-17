@@ -2,10 +2,10 @@
 
 namespace App\Models\Gerador;
 
-use Illuminate\Database\Eloquent\Model;
 use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
+use Illuminate\Database\Eloquent\Model;
 
 class GeradorNotificacao extends Model
 {

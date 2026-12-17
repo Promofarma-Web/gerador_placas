@@ -23,13 +23,11 @@ class RegraLiberacao
      * Os horários recebidos são convertidos para o fuso de $agora (referência
      * também em tipo(), que por isso mantém $agora no contrato).
      */
-    public function __construct(private readonly string $janelaInicio)
-    {
-    }
+    public function __construct(private readonly string $janelaInicio) {}
 
     /**
-     * @param ?CarbonImmutable $fimPrimeiroCicloAposH FIM do primeiro ciclo concluído com
-     *                                                INICIO >= hoje às H, ou nulo se ainda não houver
+     * @param  ?CarbonImmutable  $fimPrimeiroCicloAposH  FIM do primeiro ciclo concluído com
+     *                                                   INICIO >= hoje às H, ou nulo se ainda não houver
      */
     public function liberavel(
         CarbonImmutable $publicadoEm,
@@ -99,7 +97,7 @@ class RegraLiberacao
         if (! preg_match('/^(\d{2}):(\d{2})/', $this->janelaInicio, $ji)) {
             throw new \InvalidArgumentException("Início da janela inválido: '{$this->janelaInicio}'");
         }
-        if ($h[0] * 3600 + $h[1] * 60 + $h[2] >= (int) $ji[1] * 3600 + (int) $ji[2] * 60) {
+        if ((int) $ji[1] * 3600 + (int) $ji[2] * 60 <= $h[0] * 3600 + $h[1] * 60 + $h[2]) {
             throw new \InvalidArgumentException("Hora da loja '{$horaLoja}' deve ser anterior ao início da janela ({$this->janelaInicio})");
         }
 

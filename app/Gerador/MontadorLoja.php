@@ -51,8 +51,7 @@ class MontadorLoja
         private readonly BatchLabelGenerator $gerador,
         private readonly RequestLogger $requestLogger,
         private readonly LotesLiberaveis $liberaveis,
-    ) {
-    }
+    ) {}
 
     /**
      * Cria a notificação MONTANDO e grava o NOTIFICACAO_ID nos lotes liberáveis da loja (spec 8.4),
@@ -249,8 +248,8 @@ class MontadorLoja
      * não fica com arquivo de requisição desfeita. A pasta provisória fica no disco (órfãos aceitos, não
      * são apagados aqui); um retry gera tudo de novo, com requisições e nomes novos.
      *
-     * @param Collection<int, Collection<int, object>> $grupos
-     * @param list<Payload>                            $payloads
+     * @param  Collection<int, Collection<int, object>>  $grupos
+     * @param  list<Payload>  $payloads
      */
     private function gravarProducao(Connection $conexao, GeradorNotificacao $n, Collection $grupos, array $payloads, array $substituidos, array $semItens): array
     {
@@ -303,7 +302,7 @@ class MontadorLoja
                 $raiz = rtrim((string) config('gerador.montando_dir'), '/').'/'.(int) $n->NOTIFICACAO_ID.'/'.$i;
                 app()->usePublicPath($raiz);
 
-                $ficticia = (new RequestGeneratorImage())->forceFill([
+                $ficticia = (new RequestGeneratorImage)->forceFill([
                     'REQUISICAO_GERADOR_PLACAS' => 0,
                     'LOJA' => (int) $n->LOJA,
                 ]);
@@ -321,7 +320,7 @@ class MontadorLoja
     /**
      * Fase 2, dentro da transação: grava as requisições e move os PDFs provisórios para public/img com o nome final.
      *
-     * @param array<string, string> $movidos preenchido com destino => origem de cada PDF movido
+     * @param  array<string, string>  $movidos  preenchido com destino => origem de cada PDF movido
      */
     private function gravarRequisicoes(Connection $conexao, GeradorNotificacao $n, Collection $grupos, array $payloads, array $provisorios, array &$movidos): array
     {
@@ -419,7 +418,7 @@ class MontadorLoja
         try {
             foreach ($grupos as $i => $grupo) {
                 // Requisição só em memória (nunca salva): dá o número do nome do PDF
-                $ficticia = (new RequestGeneratorImage())->forceFill([
+                $ficticia = (new RequestGeneratorImage)->forceFill([
                     'REQUISICAO_GERADOR_PLACAS' => (int) $n->NOTIFICACAO_ID * 1000 + $i + 1,
                     'LOJA' => (int) $n->LOJA,
                 ]);

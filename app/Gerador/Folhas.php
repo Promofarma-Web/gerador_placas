@@ -16,7 +16,7 @@ final class Folhas
         return $linhas
             ->map(fn (object $linha): array => [
                 'tipo_folha' => PaperColor::paperFrom($linha->COR_PLANO_FUNDO) ?? $linha->TIPO_FOLHA,
-                'cor' => '#' . $linha->COR_PLANO_FUNDO,
+                'cor' => '#'.$linha->COR_PLANO_FUNDO,
                 'cor_nome' => PaperColor::labelFrom($linha->COR_PLANO_FUNDO),
                 /** Linha normalizada troca PRECO_PROMOCAO; a descrição usa o valor da tabela */
                 'promocao' => TypePages::descricaoPromocao(
@@ -25,7 +25,7 @@ final class Folhas
                 ),
                 'tipo' => TypePages::notificacao($linha->PROCFIT_TIPO),
             ])
-            ->unique(fn (array $item): string => $item['tipo_folha'] . '|' . $item['cor'] . '|' . $item['tipo'])
+            ->unique(fn (array $item): string => $item['tipo_folha'].'|'.$item['cor'].'|'.$item['tipo'])
             ->values();
     }
 }

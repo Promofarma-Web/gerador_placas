@@ -44,10 +44,9 @@ final class RegistrosNotificacao
     ];
 
     public function __construct(
-        private readonly Folhas $folhas = new Folhas(),
-        private readonly PayloadBuilder $builder = new PayloadBuilder(),
-    ) {
-    }
+        private readonly Folhas $folhas = new Folhas,
+        private readonly PayloadBuilder $builder = new PayloadBuilder,
+    ) {}
 
     /**
      * Registros já gravados de uma notificação: requisições ligadas, por GERADOR_LOTE_REQUISICOES,
@@ -82,7 +81,7 @@ final class RegistrosNotificacao
     }
 
     /**
-     * @param Collection<int, RequestGeneratorImage> $requisicoes com `paths` e `products` carregados (comRelacoes)
+     * @param  Collection<int, RequestGeneratorImage>  $requisicoes  com `paths` e `products` carregados (comRelacoes)
      */
     public function deRequisicoes(Collection $requisicoes): array
     {

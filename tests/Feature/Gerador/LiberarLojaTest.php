@@ -12,15 +12,20 @@ use App\Events\StorePapersGenerated;
 use App\Gerador\EnvioNotificacao;
 use App\Gerador\MontadorLoja;
 use App\Jobs\LiberarLoja;
+use App\Jobs\PrepararLote;
 use App\Models\Gerador\GeradorGondolaVigente;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
 use App\Models\RequestGeneratorImage;
+use App\Services\Generetor\BatchLabelGenerator;
 use App\Services\Notification\NotificationRejectedException;
 use App\Services\RequestLogger\RequestLogger;
+use App\Services\TemplatePlacas\GenerateImage;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -452,7 +457,7 @@ class LiberarLojaTest extends TestCase
         try {
             app(RequestLogger::class)->handle($payload);
             $this->fail('O insert dos produtos devia falhar.');
-        } catch (\Illuminate\Database\QueryException) {
+        } catch (QueryException) {
         }
 
         $this->assertSame(0, RequestGeneratorImage::query()->count());
@@ -505,7 +510,7 @@ class LiberarLojaTest extends TestCase
         try {
             $this->rodar();
             $this->fail('A montagem devia falhar.');
-        } catch (\Illuminate\Database\QueryException) {
+        } catch (QueryException) {
         }
 
         $this->assertSame(0, RequestGeneratorImage::query()->count());
@@ -525,10 +530,11 @@ class LiberarLojaTest extends TestCase
      */
     private function espiarGerador(): \ArrayObject
     {
-        $chamadas = new \ArrayObject();
-        $original = app(\App\Services\Generetor\BatchLabelGenerator::class);
-        $this->app->instance(\App\Services\Generetor\BatchLabelGenerator::class, new class($original->image, $chamadas) extends \App\Services\Generetor\BatchLabelGenerator {
-            public function __construct(\App\Services\TemplatePlacas\GenerateImage $image, private \ArrayObject $chamadas)
+        $chamadas = new \ArrayObject;
+        $original = app(BatchLabelGenerator::class);
+        $this->app->instance(BatchLabelGenerator::class, new class($original->image, $chamadas) extends BatchLabelGenerator
+        {
+            public function __construct(GenerateImage $image, private \ArrayObject $chamadas)
             {
                 parent::__construct($image);
             }
@@ -592,7 +598,7 @@ class LiberarLojaTest extends TestCase
         try {
             $this->rodar();
             $this->fail('A gravação devia falhar.');
-        } catch (\Illuminate\Database\QueryException) {
+        } catch (QueryException) {
         }
 
         $this->assertCount(1, $chamadas, 'O PDF foi gerado antes da falha');
@@ -967,7 +973,7 @@ class LiberarLojaTest extends TestCase
         $this->assertGreaterThan(600, (int) config('queue.connections.database.retry_after'));
         $middleware = $job->middleware();
         $this->assertCount(1, $middleware);
-        $this->assertInstanceOf(\Illuminate\Queue\Middleware\WithoutOverlapping::class, $middleware[0]);
+        $this->assertInstanceOf(WithoutOverlapping::class, $middleware[0]);
         $this->assertSame('8', $middleware[0]->key);
         $this->assertGreaterThanOrEqual(720, $middleware[0]->expiresAfter);
         $this->assertNull($middleware[0]->releaseAfter, 'A cópia repetida é descartada, não volta para a fila');
@@ -989,7 +995,7 @@ class LiberarLojaTest extends TestCase
         $lote = $this->lote('2026-12-15 23:00:00', lote: ['STATUS' => LoteStatus::PREPARANDO]);
         foreach ([1, 2, 3] as $tentativa) {
             try {
-                app()->call([new \App\Jobs\PrepararLote($lote->LOTE_ID), 'handle']);
+                app()->call([new PrepararLote($lote->LOTE_ID), 'handle']);
             } catch (\RuntimeException) {
             }
         }

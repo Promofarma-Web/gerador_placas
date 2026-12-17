@@ -159,20 +159,20 @@ final class GenerateImage
             return array_map(
                 function (string $key, array $body) use ($pool, $timeout, &$falhas) {
                     return $pool->as($key)
-                    ->baseUrl(config('services.template_placas.url'))
-                    ->timeout($timeout)
-                    ->acceptJson()
-                    ->afterResponse(function (Response $response) use ($key, &$falhas): Response {
-                        try {
-                            $this->toCache($key, $this->toJpeg($this->image($response)));
-                        } catch (\Throwable $th) {
-                            $falhas[$key] = $th->getMessage();
-                        }
+                        ->baseUrl(config('services.template_placas.url'))
+                        ->timeout($timeout)
+                        ->acceptJson()
+                        ->afterResponse(function (Response $response) use ($key, &$falhas): Response {
+                            try {
+                                $this->toCache($key, $this->toJpeg($this->image($response)));
+                            } catch (\Throwable $th) {
+                                $falhas[$key] = $th->getMessage();
+                            }
 
-                        return new Response(new Psr7Response(204));
-                    })
+                            return new Response(new Psr7Response(204));
+                        })
                     /** format=jpg: a API devolve JPEG pronto; fora da chave do cache */
-                    ->post('/generate-image-product', [...$body, 'format' => 'jpg', 'quality' => self::JPEG_QUALITY]);
+                        ->post('/generate-image-product', [...$body, 'format' => 'jpg', 'quality' => self::JPEG_QUALITY]);
                 },
                 array_keys($bodies),
                 $bodies,

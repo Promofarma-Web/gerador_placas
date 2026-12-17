@@ -59,7 +59,8 @@ class RecoverPdfJoinTest extends TestCase
             'requisition_final_date' => '2026-12-16',
         ]);
 
-        $consulta = (new class {
+        $consulta = (new class
+        {
             use RecoversPdfData;
 
             public function montar(Request $r)

@@ -5,26 +5,32 @@ namespace App\Services\Paper;
 class TinyPaper extends GridPaper
 {
     private const PAGE_W = 210.0;
+
     private const PAGE_H = 297.0;
 
     // Picote (cada quadrado da folha): 2.8cm x 3cm. Fixo — não é variável de ajuste.
     private const PICOTE_G_X = 28.0;
+
     private const PICOTE_G_Y = 30.0;
 
     // Margem destacável (serrilhada): 0.8cm em cada lateral, 1.1cm em cima e embaixo. Fixo.
     private const MARGIN_X = 8.0;
+
     private const MARGIN_Y = 11.0;
 
     // Fixo: 7 colunas x 9 linhas de picotes por folha.
     private const COLS = 7;
+
     private const ROWS = 9;
 
     // Espaço entre picotes: o que sobra da folha depois de descontar margens e picotes fixos.
     private const GAP_X = (self::PAGE_W - (2 * self::MARGIN_X) - (self::COLS * self::PICOTE_G_X)) / (self::COLS - 1);
+
     private const GAP_Y = (self::PAGE_H - (2 * self::MARGIN_Y) - (self::ROWS * self::PICOTE_G_Y)) / (self::ROWS - 1);
 
     // Único valor dimensionável: tamanho da imagem impressa dentro do picote.
     private const IMG_W = 27.6;
+
     private const IMG_H = 28.6;
 
     // Flag para testes: true exibe o serrilhado da folha, false oculta.

@@ -4,6 +4,8 @@ namespace Tests\Unit\TemplatePlacas;
 
 use App\Dto\Payload;
 use App\Services\TemplatePlacas\GenerateImage;
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -33,7 +35,7 @@ class GenerateImageTest extends TestCase
         return file_get_contents(base_path('tests/fixtures/etiqueta.jpg'));
     }
 
-    private function resposta(string $bytes, string $mime = 'jpeg'): \GuzzleHttp\Promise\PromiseInterface
+    private function resposta(string $bytes, string $mime = 'jpeg'): PromiseInterface
     {
         return Http::response([
             'status' => 'success',
@@ -222,7 +224,7 @@ class GenerateImageTest extends TestCase
     public function test_falha_de_conexao_vira_falha_da_chave(): void
     {
         Http::fake(fn (Request $request) => ($request['payload']['product'] ?? null) === 2
-            ? throw new \Illuminate\Http\Client\ConnectionException('timeout simulado')
+            ? throw new ConnectionException('timeout simulado')
             : $this->resposta($this->jpegBytes()));
 
         $r = app(GenerateImage::class)->aquecer([$this->payload([['product' => 1], ['product' => 2]])]);

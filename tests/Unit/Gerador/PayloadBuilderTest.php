@@ -96,7 +96,7 @@ class PayloadBuilderTest extends TestCase
         [$antigas, $novas] = $this->linhasAntigaENova();
         $builder = new PayloadBuilder;
 
-        $gruposAntigos = $antigas->groupBy(fn ($p) => $p->ID_TEMPLATE . '_' . $p->loja . '_' . $p->PROCFIT_TIPO);
+        $gruposAntigos = $antigas->groupBy(fn ($p) => $p->ID_TEMPLATE.'_'.$p->loja.'_'.$p->PROCFIT_TIPO);
         $gruposNovos = $builder->grupos($novas);
 
         $this->assertSame($gruposAntigos->keys()->all(), $gruposNovos->keys()->all());

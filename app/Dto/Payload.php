@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Dto;
 
 use App\Enums\Type;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 
 final readonly class Payload
@@ -21,13 +20,12 @@ final readonly class Payload
     public static function fromArray(array $data): self
     {
 
-
         return new self(
             templateId: (int) $data['template_id'],
             store: (int) $data['store'],
             type: Type::from($data['type']),
             impressionDate: $data['impression_date'] ? $data['impression_date'] : null,
-            payloads: array_map(fn(array $payload): PayloadProduct => PayloadProduct::fromArray(
+            payloads: array_map(fn (array $payload): PayloadProduct => PayloadProduct::fromArray(
                 $payload,
             ), $data['payload']),
         );
@@ -37,7 +35,7 @@ final readonly class Payload
     public function resultIds(): array
     {
         return array_values(array_unique(array_filter(array_map(
-            fn(PayloadProduct $product): ?int => $product->nameplate_label_printing,
+            fn (PayloadProduct $product): ?int => $product->nameplate_label_printing,
             $this->payloads,
         ))));
     }
@@ -56,7 +54,7 @@ final readonly class Payload
             store: $this->store,
             type: $this->type,
             impressionDate: $this->impressionDate,
-            payloads: array_map(fn(PayloadProduct $product): PayloadProduct => $product->nameplate_label_printing !== null
+            payloads: array_map(fn (PayloadProduct $product): PayloadProduct => $product->nameplate_label_printing !== null
                 && isset($clube[$product->nameplate_label_printing])
                 ? $product->withClubMaxPrice()
                 : $product, $this->payloads),

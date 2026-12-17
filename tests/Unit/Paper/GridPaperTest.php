@@ -5,6 +5,7 @@ namespace Tests\Unit\Paper;
 use App\Services\Paper\LabelPaper;
 use App\Services\Paper\PdfPaper;
 use App\Services\Paper\TinyPaper;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class GridPaperTest extends TestCase
@@ -42,20 +43,20 @@ class GridPaperTest extends TestCase
         ];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('formatos')]
+    #[DataProvider('formatos')]
     public function test_gera_pdf_a_partir_de_caminhos(string $classe, int $perPage): void
     {
-        $nome = (new $classe())->generate(array_fill(0, 10, $this->jpeg), 'print-teste-1');
+        $nome = (new $classe)->generate(array_fill(0, 10, $this->jpeg), 'print-teste-1');
 
         $this->assertMatchesRegularExpression('/\Aprint-[0-9A-Za-z_-]+\.pdf\z/', $nome);
         $this->assertFileExists($this->publico.'/img/'.$nome);
         $this->assertSame([], glob($this->publico.'/img/*_tmp_*') ?: []);
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('formatos')]
+    #[DataProvider('formatos')]
     public function test_numero_de_paginas(string $classe, int $perPage): void
     {
-        $nome = (new $classe())->generate(array_fill(0, $perPage + 1, $this->jpeg), 'print-paginas');
+        $nome = (new $classe)->generate(array_fill(0, $perPage + 1, $this->jpeg), 'print-paginas');
 
         $pdf = file_get_contents($this->publico.'/img/'.$nome);
 

@@ -36,22 +36,20 @@ final class EnvioNotificacao
     /** Linhas por comando no upsert da gôndola: 6 colunas × 300 = 1.800 parâmetros (limite do SQL Server é 2.100) */
     private const BLOCO_UPSERT = 300;
 
-    public function __construct(private readonly NotificationSender $sender)
-    {
-    }
+    public function __construct(private readonly NotificationSender $sender) {}
 
     /**
-     * @param GeradorNotificacao $n          a notificação da loja, já com os lotes reservados (NOTIFICACAO_ID) em PREPARADO
-     * @param array              $registros  o que o chamador já gravou, um item por requisição (REQUISICOES_GERADOR_PLACAS):
-     *     [
-     *         'requisicao' => int,               // REQUISICAO_GERADOR_PLACAS
-     *         'paths'      => list<string>,      // nomes dos PDFs em public/img (CAMINHO)
-     *         'folhas'     => Collection|array,  // Folhas::deLinhas das linhas da requisição
-     *         'gondola'    => list<array{PRODUTO: int, ID_TEMPLATE: int, PRECO_VENDA: ?string}>,
-     *                                            // linhas de gôndola no PDF; PRECO_VENDA = PayloadBuilder::precoGondola
-     *     ]
-     *     RegistrosNotificacao::daNotificacao($n) monta exatamente isso a partir do banco (1ª vez e retry).
-     * @param bool               $comPendentes true só na liberação MANHA: junta os "pendentes de download" da loja
+     * @param  GeradorNotificacao  $n  a notificação da loja, já com os lotes reservados (NOTIFICACAO_ID) em PREPARADO
+     * @param  array  $registros  o que o chamador já gravou, um item por requisição (REQUISICOES_GERADOR_PLACAS):
+     *                            [
+     *                            'requisicao' => int,               // REQUISICAO_GERADOR_PLACAS
+     *                            'paths'      => list<string>,      // nomes dos PDFs em public/img (CAMINHO)
+     *                            'folhas'     => Collection|array,  // Folhas::deLinhas das linhas da requisição
+     *                            'gondola'    => list<array{PRODUTO: int, ID_TEMPLATE: int, PRECO_VENDA: ?string}>,
+     *                            // linhas de gôndola no PDF; PRECO_VENDA = PayloadBuilder::precoGondola
+     *                            ]
+     *                            RegistrosNotificacao::daNotificacao($n) monta exatamente isso a partir do banco (1ª vez e retry).
+     * @param  bool  $comPendentes  true só na liberação MANHA: junta os "pendentes de download" da loja
      *
      * Antes do POST, reivindica no banco (MONTANDO/ERRO → ENVIO_INCERTO); sem a reivindicação, não envia.
      * Efeitos: 2xx → ENVIADA, ENVIADA_EM, RESPOSTA, lotes PREPARADO → LIBERADO, upsert em GERADOR_GONDOLA_VIGENTE.
@@ -118,7 +116,7 @@ final class EnvioNotificacao
                 ->where('GERADOR_LOTES.STATUS', LoteStatus::PREPARADO->value))
             ->update([
                 'STATUS' => NotificacaoStatus::ENVIO_INCERTO->value,
-                'ERRO_MSG' => 'Envio em andamento desde ' . now()->format('Y-m-d H:i:s') . '; se ficar assim, conferir na intranet.',
+                'ERRO_MSG' => 'Envio em andamento desde '.now()->format('Y-m-d H:i:s').'; se ficar assim, conferir na intranet.',
             ]);
 
         if ($reivindicada !== 1) {
@@ -135,7 +133,7 @@ final class EnvioNotificacao
             // Só 4xx chega aqui (NotificationSender): 5xx é NotificationServerErrorException e cai no incerto
             GeradorNotificacao::query()->whereKey($n->NOTIFICACAO_ID)->increment('TENTATIVAS', 1, [
                 'STATUS' => NotificacaoStatus::ERRO->value,
-                'ERRO_MSG' => mb_substr($e->getMessage() . ' ' . $e->body, 0, 4000),
+                'ERRO_MSG' => mb_substr($e->getMessage().' '.$e->body, 0, 4000),
             ]);
             $n->refresh();
 
@@ -143,7 +141,7 @@ final class EnvioNotificacao
         } catch (Throwable $e) {
             // 5xx, timeout, conexão caída ou resposta ilegível: pode ter chegado. Fica ENVIO_INCERTO de propósito
             // (qualquer Throwable, não só ConnectionException): prefiro um aviso atrasado a um duplicado.
-            $n->update(['ERRO_MSG' => mb_substr(get_class($e) . ': ' . $e->getMessage(), 0, 4000)]);
+            $n->update(['ERRO_MSG' => mb_substr(get_class($e).': '.$e->getMessage(), 0, 4000)]);
             Log::warning('gerador.envio_incerto', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA, 'erro' => $e->getMessage()]);
 
             return;
@@ -203,7 +201,7 @@ final class EnvioNotificacao
         $linhas = collect($registros)
             ->flatMap(fn (array $registro): array => $registro['gondola'] ?? [])
             // Mesma chave de Consolidador::chave: inteiros, para '1001 ' e 1001 não virarem duas linhas
-            ->keyBy(fn (array $g): string => (int) $g['PRODUTO'] . '|' . (int) $g['ID_TEMPLATE'])
+            ->keyBy(fn (array $g): string => (int) $g['PRODUTO'].'|'.(int) $g['ID_TEMPLATE'])
             ->map(fn (array $g): array => [
                 'LOJA' => (int) $n->LOJA,
                 'PRODUTO' => (int) $g['PRODUTO'],

@@ -19,7 +19,6 @@ final class RequestLogger
     public function handle(Payload $payload, PrintOrigin $origin = PrintOrigin::PADRAO): RequestGeneratorImage
     {
 
-
         /** As tabelas REQUISICOES_* ficam no promofarma_api: a transação precisa abrir nessa conexão (M5) */
         return DB::connection('sqlsrv_secondary')->transaction(function () use ($payload, $origin): RequestGeneratorImage {
             $request = RequestGeneratorImage::query()->create([
@@ -29,13 +28,11 @@ final class RequestLogger
 
             /** Um INSERT por lote em vez de um por produto (cada ida ao banco custa ~64ms) */
             foreach (array_chunk($payload->payloads, self::INSERT_CHUNK) as $chunk) {
-                RequestGeneratorImageProduct::query()->insert(array_map(fn(PayloadProduct $product): array => [
+                RequestGeneratorImageProduct::query()->insert(array_map(fn (PayloadProduct $product): array => [
                     ...$product->toAttributes(),
                     'REQUISICAO_GERADOR_PLACAS' => $request->REQUISICAO_GERADOR_PLACAS,
                 ], $chunk));
             }
-
-
 
             return $request;
         });

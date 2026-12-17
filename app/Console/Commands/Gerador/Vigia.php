@@ -91,7 +91,7 @@ class Vigia extends Command
      * Lotes do modo atual publicados na janela desta noite (janela_inicio de ontem até o H de hoje da loja),
      * de lojas ativas cujo H de hoje já passou, com LIBERAR_A_PARTIR até hoje. Inclui os já finalizados.
      *
-     * @param Collection<int, string> $lojas
+     * @param  Collection<int, string>  $lojas
      * @return Collection<int, Collection<int, GeradorLote>> por loja
      */
     private function lotesDaNoite(Collection $lojas, CarbonImmutable $agora): Collection

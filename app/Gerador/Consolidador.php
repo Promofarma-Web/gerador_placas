@@ -15,13 +15,11 @@ use Illuminate\Support\Collection;
  */
 final class Consolidador
 {
-    public function __construct(private readonly PayloadBuilder $builder = new PayloadBuilder())
-    {
-    }
+    public function __construct(private readonly PayloadBuilder $builder = new PayloadBuilder) {}
 
     /**
-     * @param Collection<int, object>  $linhas  linhas normalizadas, cada uma com LOTE_ID
-     * @param array<string, string>    $vigente "PRODUTO|ID_TEMPLATE" => preço já liberado
+     * @param  Collection<int, object>  $linhas  linhas normalizadas, cada uma com LOTE_ID
+     * @param  array<string, string>  $vigente  "PRODUTO|ID_TEMPLATE" => preço já liberado
      */
     public function consolidar(Collection $linhas, array $vigente, CarbonImmutable $hoje): Consolidacao
     {
@@ -109,7 +107,7 @@ final class Consolidador
     private function chave(object $linha): string
     {
         /** Inteiros: o driver pode devolver número ou texto, e a chave de $vigente é montada assim */
-        return (int) $linha->PRODUTO . '|' . (int) $linha->ID_TEMPLATE;
+        return (int) $linha->PRODUTO.'|'.(int) $linha->ID_TEMPLATE;
     }
 
     /** "55,90" e "55.9" são o mesmo preço */

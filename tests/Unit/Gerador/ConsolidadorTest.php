@@ -5,9 +5,9 @@ namespace Tests\Unit\Gerador;
 use App\Gerador\Consolidador;
 use App\Gerador\LinhaResultado;
 use App\Models\Gerador\GeradorLote;
-use InvalidArgumentException;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
+use InvalidArgumentException;
 use Tests\TestCase;
 
 class ConsolidadorTest extends TestCase

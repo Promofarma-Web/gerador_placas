@@ -101,6 +101,12 @@ return new class extends Migration
 
     public function down(): void
     {
+        // Rollback apaga as tabelas COM os dados da fila e do histórico. Em
+        // produção, nunca por comando: a volta atrás é o 099 (sem remoção).
+        if (app()->isProduction()) {
+            throw new RuntimeException('Rollback desta migration bloqueado em produção: use database/sql/099_volta_atras.sql.');
+        }
+
         $schema = Schema::connection($this->connection);
         foreach (['cache_locks', 'cache', 'failed_jobs', 'job_batches', 'jobs'] as $tabela) {
             $schema->dropIfExists($tabela);

@@ -227,6 +227,14 @@ De preferência fora de 07:00–07:30 (pico do job). Antes de cada script, rode 
   `IX_GERADOR_LOTES_PUBLICADO_EM`, `IX_GERADOR_LOTES_NOTIFICACAO`.
 - Se uma tabela do Laravel já existia com outra forma, aparece na grade de colunas: me mande.
 - Anote a grade de collation (pré-requisito).
+- **Migrations (17/12/2026).** A fonte de verdade dessas 11 tabelas são as migrations Laravel em
+  `database/migrations/gerador/` (conexão `sqlsrv_secondary`, fora do path padrão para o `migrate` comum não
+  criar nada no ERP). O 010 é a rota SSMS equivalente e continua sendo a usada no deploy. Quem mudar uma
+  tabela muda os dois e confere com o SQL das migrations, gerado sem conectar em banco:
+  `docker run --rm -u "$(id -u):$(id -g)" -e APP_ENV=local -v "$PWD:/app" -w /app composer:2 php scripts/sql-das-migrations.php`
+  (saída de referência em `database/sql/010_tabelas_gerador.migrations-pretend.sql`). As migrations só criam
+  tabela que não existe, então rodá-las depois do 010 não muda nada. O `down()` delas é **bloqueado em
+  produção** (apagaria os dados da fila): volta atrás é sempre o 099.
 
 **2) `011_carga_lojas.sql`** — põe em `GERADOR_LOJAS` as lojas ativas do ERP, todas com liberação às 07:00.
 - ✅ Validação: **90 lojas** (ativas no ERP em 16/12); nenhuma "ativa no ERP e fora do gerador"; todas com

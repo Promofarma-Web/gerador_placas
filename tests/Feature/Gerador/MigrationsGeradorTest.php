@@ -74,6 +74,24 @@ class MigrationsGeradorTest extends TestCase
         }
     }
 
+    public function test_down_bloqueado_em_producao_e_tabelas_ficam(): void
+    {
+        $this->app['env'] = 'production';
+
+        foreach (array_reverse($this->migrations()) as $migration) {
+            try {
+                $migration->down();
+                $this->fail('down() deveria ser bloqueado em produção.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('bloqueado em produção', $e->getMessage());
+            }
+        }
+
+        foreach (self::TABELAS as $tabela) {
+            $this->assertTrue(Schema::connection('sqlsrv_secondary')->hasTable($tabela), $tabela);
+        }
+    }
+
     public function test_defaults_do_010(): void
     {
         $api = Schema::connection('sqlsrv_secondary')->getConnection();

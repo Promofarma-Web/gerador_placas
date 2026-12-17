@@ -1,5 +1,6 @@
 /* =============================================================================
    010_tabelas_gerador.sql — tabelas novas da fila do gerador (spec, seção 7)
+   FONTE DE VERDADE: as migrations em database/migrations/gerador/; este script é a rota SSMS equivalente (os dois andam juntos).
    -----------------------------------------------------------------------------
    ORDEM DOS SCRIPTS
      fase sombra : 010 → 011 → 020 → 030 (@MODO = 'SOMBRA')

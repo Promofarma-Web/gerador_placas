@@ -7,8 +7,26 @@ Convenções deste documento:
 - **SQL**: sempre pelo nome do arquivo em `database/sql/`, aberto no SSMS. Cada script tem no topo o que faz,
   os parâmetros e, no fim, um bloco **DEPOIS — validação**. Rode o script, depois o bloco de validação, e
   compare com o que está escrito aqui.
-- **Servidor**: `srv-ubuntu`, projeto em `/var/docker/nginx/apps/gerador_placas`. Todo comando `docker compose`
-  roda dentro dessa pasta.
+- **Servidor**: `srv-ubuntu`, código em `/var/docker/nginx/apps/gerador_placas` (é ali que se faz o `git pull`).
+- **Containers (conferido em 16/12/2026, no deploy da #45):**
+  - `gerador_placas_php` e `gerador_placas_http` **não** vêm do `docker-compose.yaml` do repositório: são do
+    projeto compose **`nginx`**, em **`/var/docker/nginx`**, na rede `nginx_server-network`. O `docker-compose.yaml`
+    do repositório serve só de modelo; **não rode `docker compose` dentro da pasta do app** (ele cria rede nova e
+    falha na rede `templates-promocionais_...`, que não existe no servidor).
+  - Nos containers que já existem, use `docker exec <nome> ...` e `docker restart <nome>`, pelo nome.
+  - Os containers novos da fila (`gerador_placas_scheduler`, `gerador_placas_worker`) entram no compose de
+    `/var/docker/nginx` (seção 2.2), e os comandos deles rodam **dentro de `/var/docker/nginx`**, sempre com o
+    nome do serviço. **Nunca** `docker compose up -d` sem nome de serviço ali: o compose é o do proxy de todos os
+    sistemas do servidor.
+  - O `gerador_placas_http` **não publica porta** no servidor. A porta `8181` que aparece no compose do repositório é
+    do `data_decision_http`: `curl localhost:8181` testa outro sistema. Teste sempre pelo proxy:
+    `curl -sI -H 'Host: gerador-placas.promofarma.int' http://localhost/...`.
+  - **Reiniciou o `gerador_placas_http`? Recarregue o proxy logo em seguida** (o IP do container muda e o proxy
+    `nginx` passa a responder `502` para o site inteiro até o reload):
+    `docker exec nginx nginx -t` e, só com `test is successful`, `docker exec nginx nginx -s reload`.
+  - **Nunca rode `php artisan optimize:clear` nem `cache:clear`** neste servidor: o cache do app em produção aponta
+    para o banco do ERP e o comando tenta `delete from [cache]` lá. Se `bootstrap/cache/` tiver `config.php` ou
+    `routes-v7.php`, use `config:clear` / `route:clear`, um de cada vez.
 - **Job do ERP**: "PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS". Os scripts 030, 031, 032 e 099
   **se recusam a rodar com o job em execução** ("O job esta rodando agora..."). Se aparecer essa mensagem,
   espere o ciclo terminar e rode de novo — nada foi alterado.
@@ -40,31 +58,12 @@ Convenções deste documento:
 
 Marque cada item antes de começar a sombra.
 
-- [ ] **PR #45 (`/visualizar`) em produção.** Abrir `/visualizar` no navegador e ver a página carregar.
+- [x] **PR #45 (`/visualizar`) em produção** — feito em 16/12/2026 (merge `39a471a`), validado pelo proxy público:
+  `200`, `application/pdf`, `inline`, `frame-ancestors 'self' http://pricehub.promofarma.int`, sem `X-Frame-Options`.
+  O proxy da frente não acrescenta `X-Frame-Options` próprio (conferido no mesmo dia).
 - [ ] **Correção da reimpressão em produção** (commit ":fix reimpressão liga o produto pelo ID da linha de resultado").
-- [ ] **Esta branch (`feat/fila-gerador`) em produção**, no código de `/var/docker/nginx/apps/gerador_placas`.
-- [ ] **nginx recarregado** depois do deploy (a configuração do app está em `.docker/nginx/default.conf`):
-
-```bash
-cd /var/docker/nginx/apps/gerador_placas
-```
-
-```bash
-docker compose exec gerador_placas_http nginx -t
-```
-
-```bash
-docker compose exec gerador_placas_http nginx -s reload
-```
-
-- [ ] **Proxy da frente sem `X-Frame-Options` próprio.** O cabeçalho vem do nginx do app (`SAMEORIGIN`); o proxy
-  não pode acrescentar outro. Troque `<URL-pública>` pelo endereço que as lojas usam:
-
-```bash
-curl -sI https://<URL-pública>/visualizar | grep -i x-frame-options
-```
-
-  ✅ No máximo **uma** linha `X-Frame-Options: SAMEORIGIN`. Duas linhas, ou `DENY`: me mande a saída.
+  Vem junto com esta branch.
+- [ ] **Esta branch (`feat/fila-gerador`) em produção** — seção 1.1.
 
 - [ ] **`/qualidade` com veredito** (seção 8 deste runbook; `PASSA` ou `PASSA (parcial)`).
 - [ ] **Dono do `storage` é o UID 1000** (os containers rodam como `developer`, UID 1000; o cache de imagens e os
@@ -117,6 +116,62 @@ grep -E '^(QUEUE_CONNECTION|DB_QUEUE_CONNECTION|DB_QUEUE_RETRY_AFTER|CACHE_STORE
   `COLLATE DATABASE_DEFAULT`; se forem diferentes, só me mande a grade.
 - [ ] **RCSI do PROMOFARMA_API** já conferido (001): `is_read_committed_snapshot_on = 0`. Fica como está — **não**
   mudar a opção do banco. Consequência na seção 5.
+- [ ] **`pcntl` no PHP de produção** (o `queue:work` só respeita o `GERADOR_JOB_TIMEOUT` com ele):
+
+```bash
+docker exec gerador_placas_php php -m | grep -i pcntl
+```
+
+  ✅ Aparece `pcntl`. Se não aparecer, me avise antes de subir os workers.
+
+### 1.1 Deploy do código desta branch
+
+**O que muda só com o `git pull`, antes de qualquer SQL ou container novo:** o timer antigo (`products:recover`)
+passa a usar o código reaproveitado e melhorado (imagens pelo cache em disco, notificação com timeout de 30 s e
+4xx/5xx separados, pendentes de download com menos consultas). O código entra no container na hora (volume), sem
+rebuild. A fila nova **não** sobe sozinha, nada mexe no banco (não há migration) e nenhuma loja passa a receber nada
+diferente.
+
+**Quando:** dia calmo (sem falha do timer nos dias anteriores), **depois que a execução das 18:00 do timer terminar**.
+Assim a das 22:00 já roda com o código novo e ainda dá tempo de voltar antes da manhã.
+
+1. Merge da PR #46 no GitHub.
+2. Anotar o commit atual, para a volta atrás:
+
+```bash
+git -C /var/docker/nginx/apps/gerador_placas log -1 --oneline
+```
+
+3. Puxar:
+
+```bash
+git -C /var/docker/nginx/apps/gerador_placas pull
+```
+
+4. Esta branch **não** muda `.docker/nginx/default.conf`: **não** reinicie o `gerador_placas_http` (e, portanto, não
+   precisa recarregar o proxy). Também não rode `optimize:clear`.
+5. Conferir que o app lê a configuração nova (sem `.env` novo, os padrões são `sombra` / `false`):
+
+```bash
+docker exec gerador_placas_php php artisan config:show gerador
+```
+
+   ✅ `modo` = `sombra`, `notificar_lojas` = `false`.
+
+6. Na execução das 22:00 do timer, conferir o journal (as lojas sendo processadas, sem erro novo):
+
+```bash
+sudo journalctl -u gerador-placas-recover.service --since "21:55" --no-pager -o short-iso | tail -40
+```
+
+**Volta atrás do código (segundos):** troque `COMMIT` pelo que você anotou no passo 2. Não há nada a desfazer no
+banco enquanto nenhum script desta pasta tiver rodado.
+
+```bash
+git -C /var/docker/nginx/apps/gerador_placas checkout COMMIT
+```
+
+Para voltar a acompanhar a `main` depois: `git -C /var/docker/nginx/apps/gerador_placas checkout main`.
 
 ---
 
@@ -187,29 +242,94 @@ continuam funcionando durante a criação).
 
 Só depois do 030. Confira antes que o `.env` está com `GERADOR_MODO=sombra` e `GERADOR_NOTIFICAR_LOJAS=false`.
 
+Os dois serviços entram no compose de **`/var/docker/nginx`** (o mesmo do `gerador_placas_php`), não no do
+repositório. Eles usam a **mesma imagem, o mesmo volume e as mesmas redes** do `gerador_placas_php`; não há build.
+
+**a) Ver como o `gerador_placas_php` está declarado (só leitura):**
+
 ```bash
-cd /var/docker/nginx/apps/gerador_placas
+docker inspect gerador_placas_php --format '{{.Config.Image}} | {{index .Config.Labels "com.docker.compose.project.config_files"}}'
+```
+
+A saída traz a imagem e o arquivo do compose. Troque `ARQUIVO` pelo arquivo que apareceu:
+
+```bash
+grep -n -A20 'gerador_placas_php:' ARQUIVO
+```
+
+Me mande as duas saídas: eu devolvo o bloco pronto, com os valores reais. Se preferir montar sozinho, o modelo está
+no passo c.
+
+**b) Cópia de segurança do compose** (troque `ARQUIVO`):
+
+```bash
+cp ARQUIVO ARQUIVO.antes-fila-$(date +%Y%m%d)
+```
+
+**c) Acrescentar os dois serviços** no `ARQUIVO`, em `services:`. `IMAGEM` é a do passo a; `volumes`, `networks` e,
+se o `gerador_placas_php` tiver, `environment` / `env_file` são **copiados do `gerador_placas_php`**:
+
+```yaml
+  gerador_placas_scheduler:
+    image: IMAGEM
+    command: php artisan schedule:work
+    restart: unless-stopped
+    volumes:
+      - (a mesma linha de volume do gerador_placas_php)
+    networks:
+      - (as mesmas redes do gerador_placas_php)
+
+  gerador_placas_worker:
+    image: IMAGEM
+    command: php artisan queue:work --queue=liberar,preparar --max-time=3600 --memory=512
+    restart: unless-stopped
+    stop_grace_period: 30s
+    deploy:
+      replicas: 3
+    volumes:
+      - (a mesma linha de volume do gerador_placas_php)
+    networks:
+      - (as mesmas redes do gerador_placas_php)
+```
+
+Sem `container_name` (com 3 réplicas o nome fixo conflita). Se um dia a imagem do `gerador_placas_php` for
+reconstruída, rode de novo o passo e para os dois serviços pegarem a imagem nova.
+
+**d) Validar o arquivo sem subir nada:**
+
+```bash
+cd /var/docker/nginx
 ```
 
 ```bash
-docker compose up -d --build gerador_placas_scheduler gerador_placas_worker
+docker compose config --quiet
+```
+
+✅ Nenhuma saída. Qualquer mensagem: **não siga**; volte a cópia do passo b e me mande a mensagem.
+
+**e) Subir só os dois serviços** (dentro de `/var/docker/nginx`; `--no-deps` impede que o compose mexa em qualquer
+outro container, inclusive no proxy):
+
+```bash
+docker compose up -d --no-deps gerador_placas_scheduler gerador_placas_worker
 ```
 
 ```bash
-docker compose ps
+docker compose ps gerador_placas_scheduler gerador_placas_worker
 ```
 
-✅ 1 `gerador_placas_scheduler` e 3 `gerador_placas_worker` em `running`.
+✅ 1 `gerador_placas_scheduler` e 3 `gerador_placas_worker` em `running`. O proxy e os outros sistemas não
+reiniciam; o `gerador_placas_http` também não, então **não** precisa recarregar o proxy.
 
 Conferir o que o app está lendo do `.env`:
 
 ```bash
-docker compose exec gerador_placas_php php artisan config:show gerador
+docker exec gerador_placas_php php artisan config:show gerador
 ```
 
 ✅ `modo` = `sombra` e `notificar_lojas` = `false`. Qualquer outra coisa: pare aqui e me mande a saída.
 
-Logs dos containers, se precisar:
+Logs dos containers, se precisar (dentro de `/var/docker/nginx`):
 
 ```bash
 docker compose logs --tail=50 gerador_placas_worker
@@ -350,15 +470,17 @@ Mude **as duas linhas juntas** e alinhe o vigia com o `@COM_D1`:
 ### 3.8 Reiniciar scheduler e workers
 
 ```bash
-cd /var/docker/nginx/apps/gerador_placas
+cd /var/docker/nginx
 ```
 
 ```bash
 docker compose restart gerador_placas_scheduler gerador_placas_worker
 ```
 
+(Só os dois serviços da fila; o `gerador_placas_http` não é reiniciado, então o proxy não precisa de reload.)
+
 ```bash
-docker compose exec gerador_placas_php php artisan config:show gerador
+docker exec gerador_placas_php php artisan config:show gerador
 ```
 
 ✅ `modo` = `producao`, `notificar_lojas` = `true`, `vigia_ciclo_inicio` igual ao que você pôs. Se aparecer o valor
@@ -369,7 +491,7 @@ antigo, não siga: me mande a saída.
 Depois do próximo ciclo do job:
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:status
+docker exec gerador_placas_php php artisan gerador:status
 ```
 
 ✅ Lotes de hoje com `MODO` PRODUCAO publicados depois do corte, indo para `PREPARADO`. Uma troca de preço depois
@@ -386,7 +508,7 @@ Use se a manhã der errado e não houver correção rápida. Nada é apagado.
 **2) Parar a fila:**
 
 ```bash
-cd /var/docker/nginx/apps/gerador_placas
+cd /var/docker/nginx
 ```
 
 ```bash
@@ -417,10 +539,11 @@ systemctl list-timers gerador-placas-recover.timer --all
 sudo journalctl -u gerador-placas-recover.service --since today --no-pager -o short-iso
 ```
 
-**5) Opcional — continuar a sombra:** com o `.env` já em `sombra`/`false`, subir de novo:
+**5) Opcional — continuar a sombra:** com o `.env` já em `sombra`/`false`, subir de novo (dentro de
+`/var/docker/nginx`):
 
 ```bash
-docker compose up -d gerador_placas_scheduler gerador_placas_worker
+docker compose up -d --no-deps gerador_placas_scheduler gerador_placas_worker
 ```
 
 **6) Conferir o que ficou da produção** — sempre, logo depois da volta atrás. Ver 4.1 e 4.2 abaixo.
@@ -483,22 +606,23 @@ aviso para todas as lojas pendentes. Com a lista, você decide: eu preparo a lib
 
 ## 5. Operação do dia a dia
 
-Todos os comandos dentro de `/var/docker/nginx/apps/gerador_placas`.
+Os comandos `docker exec gerador_placas_php ...` rodam de qualquer pasta. Os de `docker compose` (scheduler e
+workers) rodam dentro de `/var/docker/nginx`, sempre com o nome do serviço.
 
 ### 5.1 Situação da fila
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:status
+docker exec gerador_placas_php php artisan gerador:status
 ```
 
 Uma loja, ou um dia passado (`AAAA-MM-DD`):
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:status --loja=12
+docker exec gerador_placas_php php artisan gerador:status --loja=12
 ```
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:status --data=2026-12-18
+docker exec gerador_placas_php php artisan gerador:status --data=2026-12-18
 ```
 
 Mostra: lotes publicados no dia por loja e status, lotes com erro (mensagem) e as notificações do dia (modo, tipo,
@@ -571,13 +695,13 @@ Origem do lote: `GONDOLA` (gôndola), `PLACA` (promoção), `PROMOCLUBE`.
 4. **Não chegou:** primeiro só ver o que seria enviado:
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:reenviar 123
+docker exec gerador_placas_php php artisan gerador:reenviar 123
 ```
 
    Depois, para enviar de fato:
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:reenviar 123 --confirmar
+docker exec gerador_placas_php php artisan gerador:reenviar 123 --confirmar
 ```
 
    ✅ "Notificação 123 agora está ENVIADA." (troque `123` pelo `notificacao_id`).
@@ -639,7 +763,7 @@ cd /var/docker/nginx/apps/gerador_placas
 ```
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:status
+docker exec gerador_placas_php php artisan gerador:status
 ```
 
 - ✅ Uma notificação `MANHA` por loja, `Modo` PRODUCAO, `Status` **ENVIADA**, com hora em `Enviada`.
@@ -662,7 +786,7 @@ docker compose exec gerador_placas_php php artisan gerador:status
 - Onde: intranet das mesmas duas lojas, e `gerador:status --loja=N` de cada uma.
 
 ```bash
-docker compose exec gerador_placas_php php artisan gerador:status --loja=12
+docker exec gerador_placas_php php artisan gerador:status --loja=12
 ```
 
 - ✅ **Uma** notificação da manhã por loja (nenhuma do timer, nenhuma repetida). Na intranet, o mesmo número de

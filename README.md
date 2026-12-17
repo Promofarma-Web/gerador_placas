@@ -168,20 +168,26 @@ Rotas web (`routes/web.php`):
 
 ## 7. Containers e deploy
 
-Definidos em `docker-compose.yaml` (todos montam o projeto em `/var/www/html`):
+O `docker-compose.yaml` do repositório descreve os serviços (todos montam o projeto em `/var/www/html`), mas
+**em produção eles rodam pelo compose de `/var/docker/nginx`** (projeto `nginx`, rede `nginx_server-network`),
+o mesmo do proxy da frente. Ver "Containers" no topo do runbook.
 
 | Serviço | Papel |
 |---|---|
 | `gerador_placas_php` | PHP-FPM da aplicação |
-| `gerador_placas_http` | nginx 1.29, porta `8181` |
+| `gerador_placas_http` | nginx 1.29; em produção não publica porta, o acesso é pelo proxy `nginx` (80/443) |
 | `gerador_placas_scheduler` | `php artisan schedule:work`: despachante, vigia e limpeza de cache |
 | `gerador_placas_worker` | `php artisan queue:work --queue=liberar,preparar --max-time=3600 --memory=512`, **3 réplicas**; `liberar` tem prioridade sobre `preparar` |
 
 - A fila usa o driver `database`, na conexão `sqlsrv_secondary` (`DB_QUEUE_CONNECTION`); o cache (locks) também.
 - O cache de imagens fica em `storage/app/cache-imagens`, dentro do volume do projeto, compartilhado entre as réplicas.
 - Um deploy derruba o job em andamento; o despachante recupera o lote na rodada seguinte.
-- O projeto roda em `srv-ubuntu`, em `/var/docker/nginx/apps/gerador_placas`; os comandos `docker compose` rodam
-  dentro dessa pasta (passo a passo no runbook, seção 2.2 e 3.8).
+- O código fica em `srv-ubuntu`, em `/var/docker/nginx/apps/gerador_placas` (onde se faz o `git pull`). Os
+  containers são do compose de `/var/docker/nginx`: use `docker exec`/`docker restart` pelo nome, e `docker compose`
+  só dentro de `/var/docker/nginx`, sempre com o nome do serviço (runbook, seções 1.1, 2.2 e 3.8).
+- Reiniciar o `gerador_placas_http` muda o IP dele: recarregue o proxy logo depois (`docker exec nginx nginx -t` e
+  `docker exec nginx nginx -s reload`), senão o site inteiro responde `502`.
+- Não use `php artisan optimize:clear` nem `cache:clear` em produção: o cache aponta para o banco do ERP.
 - O README apenas documenta; subir, reiniciar ou parar containers é feito pelo operador, seguindo o runbook.
 
 ## 8. Configuração

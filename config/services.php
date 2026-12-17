@@ -43,4 +43,9 @@ return [
         // Segundos até desistir do envio; estourou, a notificação vira ENVIO_INCERTO na fila.
         'timeout' => (int) env('NOTIFICATION_TIMEOUT', 30),
     ],
+
+    // Origens que podem exibir o PDF de /visualizar dentro de um iframe (separadas por espaço).
+    'pdf_viewer' => [
+        'frame_ancestors' => env('PDF_FRAME_ANCESTORS', 'http://pricehub.promofarma.int'),
+    ],
 ];

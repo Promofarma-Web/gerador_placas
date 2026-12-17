@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Gerador\Despacho;
 
 use App\Enums\Gerador\LoteStatus;
+use App\Gerador\FiltroLojaAtiva;
 use App\Jobs\PrepararLote;
 use App\Models\Gerador\GeradorLote;
 use Illuminate\Database\Query\Builder;

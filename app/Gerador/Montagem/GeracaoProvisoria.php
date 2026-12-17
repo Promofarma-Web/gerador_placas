@@ -20,6 +20,11 @@ final readonly class GeracaoProvisoria
     public function gerar(PlanoMontagem $plano): array
     {
         $n = $plano->notificacao;
+        /*
+         * usePublicPath troca a pasta pública do container inteiro (estado global), porque o BatchLabelGenerator
+         * (código antigo) grava em public_path('img') sem aceitar destino. Por isso o finally restaura a pasta.
+         * Correção futura: o BatchLabelGenerator/GridPaper receber a pasta de destino como parâmetro.
+         */
         $publica = app()->publicPath();
         $provisorios = [];
 

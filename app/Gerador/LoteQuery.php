@@ -13,8 +13,8 @@ use Illuminate\Support\Facades\DB;
 /** Lê as linhas de um lote do ERP numa loja (ETIQUETA_PLACAS_RESULTADO), já normalizadas */
 class LoteQuery
 {
-    /** Limite de parâmetros do SQL Server é 2.100: blocos de 2.000 */
-    protected const BLOCO = 2000;
+    /** Tamanho do bloco do WHERE IN (sobrescrito nos testes) */
+    protected const BLOCO = SqlServer::MAX_PARAMETROS_POR_BLOCO;
 
     public function linhas(GeradorLote $lote): Collection
     {

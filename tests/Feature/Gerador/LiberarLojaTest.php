@@ -9,8 +9,10 @@ use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
 use App\Events\PaperGenerated;
 use App\Events\StorePapersGenerated;
-use App\Gerador\EnvioNotificacao;
+use App\Gerador\Envio\EnvioNotificacaoIntranet;
+use App\Gerador\Envio\RegistroRequisicao;
 use App\Gerador\MontadorLoja;
+use App\Gerador\Reserva\ReservaLotes;
 use App\Jobs\LiberarLoja;
 use App\Jobs\PrepararLote;
 use App\Models\Gerador\GeradorGondolaVigente;
@@ -203,11 +205,10 @@ class LiberarLojaTest extends TestCase
         $this->fakeHttp();
         $this->cicloDasSete();
         $this->lote('2026-12-15 23:00:00');
-        $montador = app(MontadorLoja::class);
         $agora = CarbonImmutable::now();
 
-        $primeira = $montador->reservar(8, $agora);
-        $segunda = $montador->reservar(8, $agora);
+        $primeira = app(ReservaLotes::class)->reservar(8, $agora);
+        $segunda = app(ReservaLotes::class)->reservar(8, $agora);
 
         $this->assertInstanceOf(GeradorNotificacao::class, $primeira);
         $this->assertNull($segunda);
@@ -230,7 +231,7 @@ class LiberarLojaTest extends TestCase
             }
         });
 
-        $this->assertNull(app(MontadorLoja::class)->reservar(8, CarbonImmutable::now()));
+        $this->assertNull(app(ReservaLotes::class)->reservar(8, CarbonImmutable::now()));
         $this->assertSame(0, GeradorNotificacao::query()->count());
         $this->assertSame(999, (int) $lote->fresh()->NOTIFICACAO_ID);
     }
@@ -338,6 +339,39 @@ class LiberarLojaTest extends TestCase
         $lote->refresh();
         $this->assertSame(LoteStatus::LIBERADO, $lote->STATUS, 'Lote da sombra não fica PREPARADO para sempre');
         $this->assertNotNull($lote->LIBERADO_EM);
+    }
+
+    /**
+     * Comportamento (complementa o SemEnvioTest, que só lê o fonte): montar, gravar e enviar uma notificação
+     * SOMBRA, espionando todo comando no banco, as chamadas HTTP e os eventos antigos de PDF gerado.
+     */
+    public function test_sombra_montada_e_enviada_nao_insere_requisicao_nem_envia(): void
+    {
+        config(['gerador.modo' => 'sombra', 'gerador.notificar_lojas' => true]);
+        $this->fakeHttp();
+        Event::fake([PaperGenerated::class, StorePapersGenerated::class]);
+        $this->cicloDasSete();
+        $this->lote('2026-12-15 23:00:00');
+        $n = app(ReservaLotes::class)->reservar(8, CarbonImmutable::now());
+        $this->assertSame(Modo::SOMBRA, $n->MODO);
+
+        $escritas = [];
+        DB::listen(function ($q) use (&$escritas) {
+            if (preg_match('/^\s*(insert|update|delete|merge)\b.*\b(REQUISICOES_\w*|GERADOR_LOTE_REQUISICOES|LOG_IMPRESSOES_PLACAS|GERADOR_GONDOLA_VIGENTE)\b/is', $q->sql, $m) === 1) {
+                $escritas[] = $m[2];
+            }
+        });
+
+        $montagem = app(MontadorLoja::class)->montar($n);
+        $this->assertCount(1, $montagem->registros);
+        $this->assertNull($montagem->registros[0]->requisicao);
+        app(EnvioNotificacaoIntranet::class)->enviar($n->fresh(), $montagem->registros, true);
+
+        $this->assertSame([], $escritas, 'A sombra não pode escrever em REQUISICOES_* nem nas tabelas que dependem delas');
+        $this->assertSame([], $this->envios(), 'Nada pode ir para o serviço de notificação');
+        Event::assertNotDispatched(PaperGenerated::class);
+        Event::assertNotDispatched(StorePapersGenerated::class);
+        $this->assertSame(NotificacaoStatus::SOMBRA, $n->fresh()->STATUS);
     }
 
     public function test_lote_de_producao_nao_entra_na_sombra(): void
@@ -698,7 +732,7 @@ class LiberarLojaTest extends TestCase
         $this->cicloDasSete();
         $lote = $this->lote('2026-12-15 23:00:00');
         // Worker morto depois da reserva e antes de gravar as requisições
-        $antiga = app(MontadorLoja::class)->reservar(8, CarbonImmutable::now());
+        $antiga = app(ReservaLotes::class)->reservar(8, CarbonImmutable::now());
         $this->travelTo(CarbonImmutable::parse('2026-12-16 07:28:00')); // 13 min depois: passou de job_timeout + 120 s
 
         $this->rodar();
@@ -719,7 +753,7 @@ class LiberarLojaTest extends TestCase
         $lote = $this->lote('2026-12-15 23:00:00');
         // Worker morto depois de gravar as requisições e antes do envio
         $montador = app(MontadorLoja::class);
-        $n = $montador->reservar(8, CarbonImmutable::now());
+        $n = app(ReservaLotes::class)->reservar(8, CarbonImmutable::now());
         $montador->montar($n);
         $this->travelTo(CarbonImmutable::parse('2026-12-16 07:28:00'));
 
@@ -842,7 +876,7 @@ class LiberarLojaTest extends TestCase
         $lote = $this->lote('2026-12-15 23:00:00');
         $montador = app(MontadorLoja::class);
         // W1 reservou e está gerando os PDFs
-        $n1 = $montador->reservar(8, CarbonImmutable::now());
+        $n1 = app(ReservaLotes::class)->reservar(8, CarbonImmutable::now());
 
         // A fila entrega o mesmo job a W2 (retry_after): 5 min depois, W1 ainda está dentro do timeout
         $this->travelTo(CarbonImmutable::parse('2026-12-16 07:20:00'));
@@ -855,7 +889,7 @@ class LiberarLojaTest extends TestCase
 
         // W1 termina normalmente: um envio só
         $montagem = $montador->montar($n1);
-        app(EnvioNotificacao::class)->enviar($n1->fresh(), $montagem->registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n1->fresh(), $montagem->registros, true);
 
         $this->assertCount(1, $this->envios());
         $this->assertSame(NotificacaoStatus::ENVIADA, $n1->fresh()->STATUS);
@@ -867,7 +901,7 @@ class LiberarLojaTest extends TestCase
         $this->cicloDasSete();
         $lote = $this->lote('2026-12-15 23:00:00');
         $montador = app(MontadorLoja::class);
-        $n1 = $montador->reservar(8, CarbonImmutable::now());
+        $n1 = app(ReservaLotes::class)->reservar(8, CarbonImmutable::now());
         $registrosDeW1 = null;
 
         // 13 min depois W1 é dado como morto: W2 desfaz n1, reserva de novo e envia n2
@@ -887,7 +921,7 @@ class LiberarLojaTest extends TestCase
         }
         $this->assertNull($registrosDeW1);
         $n1Antigo = GeradorNotificacao::find($n1->NOTIFICACAO_ID);
-        app(EnvioNotificacao::class)->enviar($n1Antigo, [['requisicao' => 1, 'paths' => ['print-x.pdf'], 'folhas' => [], 'gondola' => []]], true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n1Antigo, [new RegistroRequisicao(1, ['print-x.pdf'], collect(), [])], true);
 
         $this->assertCount(1, $this->envios());
         $this->assertSame(NotificacaoStatus::DESFEITA, $n1->fresh()->STATUS);
@@ -899,9 +933,9 @@ class LiberarLojaTest extends TestCase
         $montador = app(MontadorLoja::class);
         $n = null;
         // Enquanto W1 baixa as imagens, W2 desfaz a notificação
-        Http::fake(function (Request $r) use (&$n, $montador) {
+        Http::fake(function (Request $r) use (&$n) {
             if (str_starts_with($r->url(), self::URL_TEMPLATES)) {
-                $montador->desfazer($n, 'W2 desfez');
+                app(ReservaLotes::class)->desfazer($n, 'W2 desfez');
 
                 return Http::response($this->imagem());
             }
@@ -910,7 +944,7 @@ class LiberarLojaTest extends TestCase
         });
         $this->cicloDasSete();
         $this->lote('2026-12-15 23:00:00');
-        $n = $montador->reservar(8, CarbonImmutable::now());
+        $n = app(ReservaLotes::class)->reservar(8, CarbonImmutable::now());
         // A montagem lê os lotes antes de baixar as imagens: o desfazer de W2 chega depois da leitura
 
         try {
@@ -1024,12 +1058,12 @@ class LiberarLojaTest extends TestCase
     public function test_envio_so_pelo_envio_notificacao(): void
     {
         // Garantia estrutural: o montador e o job não conhecem o sender nem os eventos antigos
-        foreach (['app/Gerador/MontadorLoja.php', 'app/Jobs/LiberarLoja.php'] as $arquivo) {
+        foreach (['app/Gerador/MontadorLoja.php', 'app/Jobs/LiberarLoja.php', 'app/Gerador/Liberacao/RetomadaLiberacao.php', 'app/Gerador/Liberacao/ConclusaoLiberacao.php', 'app/Gerador/Reserva/ReservaLotes.php'] as $arquivo) {
             $codigo = file_get_contents(base_path($arquivo));
             $this->assertStringNotContainsString('NotificationSender', $codigo, $arquivo);
             $this->assertStringNotContainsString('PaperGenerated', $codigo, $arquivo);
             $this->assertStringNotContainsString('StorePapersGenerated', $codigo, $arquivo);
         }
-        $this->assertTrue(class_exists(EnvioNotificacao::class));
+        $this->assertTrue(class_exists(EnvioNotificacaoIntranet::class));
     }
 }

@@ -17,23 +17,27 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Spec 8.8: uma linha por dia, quando toda loja ativa com H passado e lote da noite estiver notificada
- * (MANHA de hoje ENVIADA, ou SOMBRA/VAZIA) ou atrasada há mais de atraso_min. A chave em cache por data
- * impede repetir. Lojas sem lote da noite ficam fora da conta.
+ * (MANHA de hoje ENVIADA, ou SOMBRA/VAZIA) ou atrasada há mais de atraso_min. Lojas sem lote da noite ficam
+ * fora da conta. A chave em cache por data impede repetir: calcular() só a consulta, marcarEmitido() a grava
+ * (a Vigilancia só escreve o resumo no log se marcarEmitido() ganhar a chave).
  */
 final class ResumoDaManha
 {
     /** Minutos depois de H em que a loja ainda conta como notificada no horário (spec 8.8: até 07:15) */
     private const NO_HORARIO_MIN = 15;
 
-    /** @return ?array<string, mixed> contexto da linha do resumo, ou nulo quando ainda não é hora ou já saiu hoje */
-    public function resumo(ContextoVigia $contexto): ?array
+    /**
+     * Sem efeito colateral: só lê o banco e a chave do dia.
+     *
+     * @return ?array<string, mixed> contexto da linha do resumo, ou nulo quando ainda não é hora ou já saiu hoje
+     */
+    public function calcular(ContextoVigia $contexto): ?array
     {
         $agora = $contexto->agora;
         $daNoite = $contexto->daNoite;
         $lojas = $contexto->lojas;
 
-        $chave = 'gerador:vigia:resumo:'.$agora->toDateString();
-        if ($daNoite->isEmpty() || Cache::has($chave)) {
+        if ($daNoite->isEmpty() || Cache::has($this->chave($agora))) {
             return null;
         }
 
@@ -86,7 +90,7 @@ final class ResumoDaManha
             }
         }
 
-        if ($consideradas === 0 || ! Cache::add($chave, true, now()->addDays(2))) {
+        if ($consideradas === 0) {
             return null;
         }
 
@@ -101,5 +105,18 @@ final class ResumoDaManha
             'tempo_total_min' => $ultimo === null ? null : Minutos::entre($primeiroH, $ultimo),
             'minutos' => Minutos::entre($primeiroH, $agora),
         ];
+    }
+
+    /**
+     * Grava a chave do dia (Cache::add, atômico). Devolve false se outra execução já gravou: o resumo não sai duas vezes.
+     */
+    public function marcarEmitido(CarbonImmutable $agora): bool
+    {
+        return Cache::add($this->chave($agora), true, now()->addDays(2));
+    }
+
+    private function chave(CarbonImmutable $agora): string
+    {
+        return 'gerador:vigia:resumo:'.$agora->toDateString();
     }
 }

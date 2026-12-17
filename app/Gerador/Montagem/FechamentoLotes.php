@@ -6,6 +6,7 @@ namespace App\Gerador\Montagem;
 
 use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\NotificacaoStatus;
+use App\Gerador\SqlServer;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
 use RuntimeException;
@@ -16,9 +17,6 @@ use RuntimeException;
  */
 final class FechamentoLotes
 {
-    /** Limite de parâmetros do SQL Server é 2.100: blocos de 2.000 */
-    private const BLOCO = 2000;
-
     public function fechar(PlanoMontagem $plano): void
     {
         $this->marcarLotes($plano);
@@ -30,7 +28,7 @@ final class FechamentoLotes
         $n = $plano->notificacao;
 
         foreach ([[LoteStatus::SUBSTITUIDO, $plano->substituidos, null], [LoteStatus::SEM_ITENS, $plano->semItens, 'Sem linhas elegíveis na liberação']] as [$status, $ids, $msg]) {
-            foreach (array_chunk($ids, self::BLOCO) as $bloco) {
+            foreach (array_chunk($ids, SqlServer::MAX_PARAMETROS_POR_BLOCO) as $bloco) {
                 GeradorLote::query()
                     ->whereIn('LOTE_ID', $bloco)
                     ->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)

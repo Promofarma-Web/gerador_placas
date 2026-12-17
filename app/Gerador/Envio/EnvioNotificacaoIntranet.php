@@ -2,13 +2,12 @@
 
 declare(strict_types=1);
 
-namespace App\Gerador;
+namespace App\Gerador\Envio;
 
 use App\Dto\Notification;
 use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
-use App\Gerador\Envio\EnviaNotificacao;
 use App\Models\Gerador\GeradorGondolaVigente;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
@@ -20,16 +19,17 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Único ponto da fila que pode enviar a notificação da intranet a uma loja.
+ * Único ponto da fila que pode enviar a notificação da intranet a uma loja (POST no serviço de notificação
+ * da intranet, pelo NotificationSender).
  *
- * Trava dupla: só envia com Modo::atual() === PRODUCAO E config('gerador.notificar_lojas') === true
+ * Trava dupla (TravaNotificacao): só envia com Modo::atual() === PRODUCAO E config('gerador.notificar_lojas') === true
  * (e a notificação gravada em MODO PRODUCAO). Faltando qualquer uma, marca SOMBRA e não chama o sender.
  *
  * Idempotência: o serviço de notificação (notificacao_http, outro repositório) não foi encontrado para
  * conferir se aceita chave de idempotência. Por isso 5xx, timeout e conexão viram ENVIO_INCERTO, sem reenvio
  * automático (spec 8.5, item 6); só a recusa 4xx volta para ERRO. O reenvio manual precisa voltar a notificação para ERRO antes de chamar enviar().
  */
-final class EnvioNotificacao implements EnviaNotificacao
+final class EnvioNotificacaoIntranet implements EnvioNotificacao
 {
     /** Só estes status podem ir para o serviço; ENVIADA, ENVIO_INCERTO, VAZIA, SOMBRA e DESFEITA nunca são enviados aqui */
     private const ENVIAVEIS = [NotificacaoStatus::MONTANDO, NotificacaoStatus::ERRO];
@@ -40,19 +40,13 @@ final class EnvioNotificacao implements EnviaNotificacao
     public function __construct(
         private readonly NotificationSender $sender,
         private readonly PendingDownloadQuery $pendentes,
+        private readonly TravaNotificacao $trava,
     ) {}
 
     /**
      * @param  GeradorNotificacao  $n  a notificação da loja, já com os lotes reservados (NOTIFICACAO_ID) em PREPARADO
-     * @param  array  $registros  o que o chamador já gravou, um item por requisição (REQUISICOES_GERADOR_PLACAS):
-     *                            [
-     *                            'requisicao' => int,               // REQUISICAO_GERADOR_PLACAS
-     *                            'paths'      => list<string>,      // nomes dos PDFs em public/img (CAMINHO)
-     *                            'folhas'     => Collection|array,  // Folhas::deLinhas das linhas da requisição
-     *                            'gondola'    => list<array{PRODUTO: int, ID_TEMPLATE: int, PRECO_VENDA: ?string}>,
-     *                            // linhas de gôndola no PDF; PRECO_VENDA = PayloadBuilder::precoGondola
-     *                            ]
-     *                            RegistrosNotificacao::daNotificacao($n) monta exatamente isso a partir do banco (1ª vez e retry).
+     * @param  list<RegistroRequisicao>  $registros  o que o chamador já gravou, um por requisição (REQUISICOES_GERADOR_PLACAS).
+     *                                               RegistrosNotificacao::daNotificacao($n) monta exatamente isso a partir do banco (1ª vez e retry).
      * @param  bool  $comPendentes  true só na liberação MANHA: junta os "pendentes de download" da loja
      *
      * Antes do POST, reivindica no banco (MONTANDO/ERRO → ENVIO_INCERTO); sem a reivindicação, não envia.
@@ -70,7 +64,7 @@ final class EnvioNotificacao implements EnviaNotificacao
             return;
         }
 
-        if (! self::podeNotificarLojas() || $n->MODO !== Modo::PRODUCAO) {
+        if (! $this->trava->permite() || $n->MODO !== Modo::PRODUCAO) {
             if (Modo::atual() === Modo::PRODUCAO && config('gerador.notificar_lojas') !== true) {
                 Log::warning('gerador.envio.bloqueado_notificar_lojas', ['notificacao_id' => $n->NOTIFICACAO_ID, 'loja' => $n->LOJA]);
             }
@@ -99,7 +93,8 @@ final class EnvioNotificacao implements EnviaNotificacao
         $base = Notification::fromStore(
             store: (int) $n->LOJA,
             content: view('notification-content', [
-                'registros' => $registros,
+                // A view lê arrays (também a usam os listeners antigos): a conversão fica só aqui
+                'registros' => array_map(fn (RegistroRequisicao $r): array => $r->toArray(), $registros),
                 'pendentes' => $comPendentes ? $this->pendentes->getByStore((int) $n->LOJA) : [],
             ]),
         );
@@ -154,21 +149,13 @@ final class EnvioNotificacao implements EnviaNotificacao
         $this->concluir($n, $registros, $this->idResposta($resposta));
     }
 
-    /**
-     * Trava dupla: modo produção (sem diferença de caixa, como o MODO é gravado) e
-     * gerador.notificar_lojas estritamente true.
-     */
-    public static function podeNotificarLojas(): bool
-    {
-        return Modo::atual() === Modo::PRODUCAO && config('gerador.notificar_lojas') === true;
-    }
-
     /** @param list<NotificacaoStatus> $status */
     private static function valores(array $status): array
     {
         return array_map(fn (NotificacaoStatus $s): string => $s->value, $status);
     }
 
+    /** @param list<RegistroRequisicao> $registros */
     private function concluir(GeradorNotificacao $n, array $registros, ?string $resposta): void
     {
         $agora = now();
@@ -199,11 +186,12 @@ final class EnvioNotificacao implements EnviaNotificacao
         }
     }
 
+    /** @param list<RegistroRequisicao> $registros */
     private function atualizarGondola(GeradorNotificacao $n, array $registros, $agora): void
     {
         // Uma linha por produto + template (o MERGE do SQL Server não aceita chave repetida na origem)
         $linhas = collect($registros)
-            ->flatMap(fn (array $registro): array => $registro['gondola'] ?? [])
+            ->flatMap(fn (RegistroRequisicao $registro): array => $registro->gondola)
             // Mesma chave de Consolidador::chave: inteiros, para '1001 ' e 1001 não virarem duas linhas
             ->keyBy(fn (array $g): string => (int) $g['PRODUTO'].'|'.(int) $g['ID_TEMPLATE'])
             ->map(fn (array $g): array => [

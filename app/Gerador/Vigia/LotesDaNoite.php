@@ -6,12 +6,12 @@ namespace App\Gerador\Vigia;
 
 use App\Enums\Gerador\Modo;
 use App\Gerador\DataSql;
+use App\Gerador\FiltroLojaAtiva;
 use App\Gerador\LotesLiberaveis;
 use App\Models\Gerador\GeradorLote;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 final class LotesDaNoite
 {
@@ -30,10 +30,7 @@ final class LotesDaNoite
             ->where('MODO', Modo::atual()->value)
             ->where('PUBLICADO_EM', '>=', DataSql::de($inicio))
             ->where('PUBLICADO_EM', '<', DataSql::de($agora))
-            ->whereExists(fn (Builder $q) => $q->select(DB::raw(1))
-                ->from('GERADOR_LOJAS')
-                ->whereColumn('GERADOR_LOJAS.LOJA', 'GERADOR_LOTES.LOJA')
-                ->where('GERADOR_LOJAS.ATIVA', 'S'))
+            ->whereExists(fn (Builder $q) => FiltroLojaAtiva::deLotes($q))
             ->orderBy('LOTE_ID')
             ->get(['LOTE_ID', 'LOJA', 'STATUS', 'PUBLICADO_EM', 'LIBERAR_A_PARTIR', 'NOTIFICACAO_ID'])
             ->filter(function (GeradorLote $l) use ($lojas, $agora): bool {

@@ -5,30 +5,20 @@ declare(strict_types=1);
 namespace App\Gerador;
 
 use App\Enums\TypePages;
+use App\Gerador\Envio\RegistroRequisicao;
 use App\Models\Gerador\GeradorNotificacao;
 use App\Models\RequestGeneratorImage;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Monta os `$registros` de uma notificação a partir do que já está gravado em REQUISICOES_*,
- * com número fixo de consultas (sem N+1). Formato de cada registro:
- *
- *     [
- *         'requisicao' => int,                 // REQUISICAO_GERADOR_PLACAS
- *         'paths'      => list<string>,        // CAMINHO dos PDFs (REQUISICOES_GERADOR_PLACA_CAMINHOS)
- *         'folhas'     => Collection<array>,   // Folhas::deLinhas: tipo_folha, cor, cor_nome, promocao, tipo
- *         'gondola'    => list<array{PRODUTO: int, ID_TEMPLATE: int, PRECO_VENDA: ?string}>,
- *     ]
- *
- * `paths` e `folhas` são o que a view notification-table lê. `gondola` são as linhas de gôndola que
- * foram no PDF, com PRECO_VENDA = PayloadBuilder::precoGondola (o sail_price, com vírgula).
+ * Monta os registros (RegistroRequisicao) de uma notificação a partir do que já está gravado em REQUISICOES_*,
+ * com número fixo de consultas (sem N+1): `paths` = CAMINHO dos PDFs (REQUISICOES_GERADOR_PLACA_CAMINHOS),
+ * `folhas` = Folhas::deLinhas, `gondola` = linhas de gôndola que foram no PDF, com
+ * PRECO_VENDA = PayloadBuilder::precoGondola (o sail_price, com vírgula).
  */
 final class RegistrosNotificacao
 {
-    /** Limite de parâmetros do SQL Server é 2.100: blocos de 2.000 */
-    private const BLOCO = 2000;
-
     /** Colunas de ETIQUETA_PLACAS_RESULTADO que Folhas, LinhaResultado::normalizar e a gôndola usam */
     private const COLUNAS = [
         'ID',
@@ -51,6 +41,8 @@ final class RegistrosNotificacao
     /**
      * Registros já gravados de uma notificação: requisições ligadas, por GERADOR_LOTE_REQUISICOES,
      * aos lotes reservados por ela. É o que o retry usa para reenviar sem remontar.
+     *
+     * @return list<RegistroRequisicao>
      */
     public function daNotificacao(GeradorNotificacao $notificacao): array
     {
@@ -62,7 +54,7 @@ final class RegistrosNotificacao
             ->orderBy('LR.REQUISICAO_GERADOR_PLACAS')
             ->pluck('LR.REQUISICAO_GERADOR_PLACAS');
 
-        $requisicoes = $ids->chunk(self::BLOCO)
+        $requisicoes = $ids->chunk(SqlServer::MAX_PARAMETROS_POR_BLOCO)
             ->flatMap(fn (Collection $bloco) => self::comRelacoes(RequestGeneratorImage::query())
                 ->whereIn('REQUISICAO_GERADOR_PLACAS', $bloco->values()->all())
                 ->orderBy('REQUISICAO_GERADOR_PLACAS')
@@ -82,6 +74,7 @@ final class RegistrosNotificacao
 
     /**
      * @param  Collection<int, RequestGeneratorImage>  $requisicoes  com `paths` e `products` carregados (comRelacoes)
+     * @return list<RegistroRequisicao>
      */
     public function deRequisicoes(Collection $requisicoes): array
     {
@@ -95,15 +88,15 @@ final class RegistrosNotificacao
         $linhas = $this->linhas($requisicoes->flatMap($idsDe)->unique()->values());
 
         return $requisicoes
-            ->map(function (RequestGeneratorImage $r) use ($idsDe, $linhas): array {
+            ->map(function (RequestGeneratorImage $r) use ($idsDe, $linhas): RegistroRequisicao {
                 $daRequisicao = $idsDe($r)->map(fn (int $id) => $linhas->get($id))->filter()->values();
 
-                return [
-                    'requisicao' => (int) $r->REQUISICAO_GERADOR_PLACAS,
-                    'paths' => $r->paths->pluck('CAMINHO')->all(),
-                    'folhas' => $this->folhas->deLinhas($daRequisicao),
-                    'gondola' => $this->gondola($daRequisicao),
-                ];
+                return new RegistroRequisicao(
+                    requisicao: (int) $r->REQUISICAO_GERADOR_PLACAS,
+                    paths: $r->paths->pluck('CAMINHO')->all(),
+                    folhas: $this->folhas->deLinhas($daRequisicao),
+                    gondola: $this->gondola($daRequisicao),
+                );
             })
             ->values()
             ->all();
@@ -112,7 +105,7 @@ final class RegistrosNotificacao
     /** ETIQUETA_PLACAS_RESULTADO fica no outro banco: uma consulta por bloco de ids, chave = ID */
     private function linhas(Collection $ids): Collection
     {
-        return $ids->chunk(self::BLOCO)
+        return $ids->chunk(SqlServer::MAX_PARAMETROS_POR_BLOCO)
             ->flatMap(fn (Collection $bloco) => DB::connection('sqlsrv')
                 ->table('ETIQUETA_PLACAS_RESULTADO')
                 ->select(self::COLUNAS)

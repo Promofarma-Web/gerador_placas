@@ -8,6 +8,7 @@ use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
 use App\Gerador\DataSql;
+use App\Gerador\FiltroLojaAtiva;
 use App\Gerador\LotesLiberaveis;
 use App\Jobs\LiberarLoja;
 use App\Models\Gerador\GeradorLoja;

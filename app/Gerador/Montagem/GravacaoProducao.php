@@ -34,7 +34,7 @@ final readonly class GravacaoProducao implements Gravacao
         $conexao = DB::connection('sqlsrv_secondary');
 
         if ($conexao->transactionLevel() > 0 || DB::connection()->transactionLevel() > 0) {
-            throw new LogicException('MontadorLoja: os PDFs não podem ser gerados dentro de uma transação');
+            throw new LogicException('GravacaoProducao: os PDFs não podem ser gerados dentro de uma transação');
         }
 
         $provisorios = $this->provisoria->gerar($plano);

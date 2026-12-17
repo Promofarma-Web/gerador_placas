@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Gerador\Montagem;
 
 use App\Enums\PrintOrigin;
+use App\Gerador\Envio\RegistroRequisicao;
 use App\Models\Gerador\GeradorNotificacao;
 use App\Models\Logs;
 use App\Services\RequestLogger\RequestLogger;
@@ -31,7 +32,7 @@ final readonly class GravadorRequisicoes
     /**
      * @param  list<PdfsProvisorios>  $provisorios
      * @param  PdfsMovidos  $movidos  recebe cada PDF movido, para o chamador devolver se a transação cair
-     * @return list<array> registros no formato de EnvioNotificacao::enviar
+     * @return list<RegistroRequisicao> um por grupo, para EnvioNotificacao::enviar
      */
     public function gravar(Connection $conexao, GeradorNotificacao $n, array $provisorios, PdfsMovidos $movidos): array
     {

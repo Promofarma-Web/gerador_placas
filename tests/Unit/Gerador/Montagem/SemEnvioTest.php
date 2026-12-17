@@ -8,7 +8,8 @@ class SemEnvioTest extends TestCase
 {
     public function test_montagem_nao_conhece_o_sender_nem_os_eventos_antigos(): void
     {
-        // Mesma garantia estrutural do LiberarLojaTest, para as classes que saíram do MontadorLoja
+        // Garantia estrutural (lê o fonte). O comportamento da sombra é testado em
+        // LiberarLojaTest::test_sombra_montada_e_enviada_nao_insere_requisicao_nem_envia
         $arquivos = glob(base_path('app/Gerador/Montagem/*.php'));
         $this->assertNotEmpty($arquivos);
 

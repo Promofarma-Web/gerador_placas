@@ -2,8 +2,8 @@
 
 namespace Tests\Unit\Gerador;
 
-use App\Gerador\Envio\EnviaNotificacao;
-use App\Gerador\EnvioNotificacao;
+use App\Gerador\Envio\EnvioNotificacao;
+use App\Gerador\Envio\EnvioNotificacaoIntranet;
 use App\Gerador\RegraLiberacao;
 use App\Query\PendingDownloadQuery;
 use Carbon\CarbonImmutable;
@@ -12,9 +12,9 @@ use Tests\TestCase;
 
 class GeradorServiceProviderTest extends TestCase
 {
-    public function test_interface_do_envio_resolve_o_envio_notificacao(): void
+    public function test_interface_do_envio_resolve_o_envio_pela_intranet(): void
     {
-        $this->assertInstanceOf(EnvioNotificacao::class, app(EnviaNotificacao::class));
+        $this->assertInstanceOf(EnvioNotificacaoIntranet::class, app(EnvioNotificacao::class));
     }
 
     public function test_regra_liberacao_usa_a_janela_da_config(): void

@@ -6,7 +6,9 @@ namespace App\Console\Commands\Gerador;
 
 use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
-use App\Gerador\Envio\EnviaNotificacao;
+use App\Gerador\Envio\EnvioNotificacao;
+use App\Gerador\Envio\RegistroRequisicao;
+use App\Gerador\Envio\TravaNotificacao;
 use App\Gerador\RegistrosNotificacao;
 use App\Models\Gerador\GeradorNotificacao;
 use Illuminate\Console\Command;
@@ -29,7 +31,7 @@ class Reenviar extends Command
 
     protected $description = 'Reenvia uma notificação ENVIO_INCERTO depois da conferência humana';
 
-    public function handle(EnviaNotificacao $envio, RegistrosNotificacao $registros): int
+    public function handle(EnvioNotificacao $envio, RegistrosNotificacao $registros, TravaNotificacao $trava): int
     {
         $id = (string) $this->argument('notificacao');
         $n = ctype_digit($id) ? GeradorNotificacao::find((int) $id) : null;
@@ -50,7 +52,7 @@ class Reenviar extends Command
         $this->line('Erro registrado: '.($n->ERRO_MSG ?? '-'));
         $this->table(
             ['Requisição', 'PDFs'],
-            array_map(fn (array $r): array => [$r['requisicao'], implode(', ', $r['paths'])], $dados),
+            array_map(fn (RegistroRequisicao $r): array => [$r->requisicao, implode(', ', $r->paths)], $dados),
         );
 
         if (! $this->option('confirmar')) {
@@ -59,7 +61,7 @@ class Reenviar extends Command
             return self::FAILURE;
         }
 
-        if (! $envio::podeNotificarLojas()) {
+        if (! $trava->permite()) {
             $this->warn('Trava dupla desligada (modo sombra ou notificar_lojas falso): a notificação vai para SOMBRA, nada é enviado à loja.');
         }
 

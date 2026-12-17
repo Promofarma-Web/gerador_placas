@@ -24,6 +24,11 @@ final readonly class GravacaoSombra implements Gravacao
     {
         $n = $plano->notificacao;
         $registros = [];
+        /*
+         * usePublicPath troca a pasta pública do container inteiro (estado global), porque o BatchLabelGenerator
+         * (código antigo) grava em public_path('img') sem aceitar destino. Por isso o finally restaura a pasta.
+         * Correção futura: o BatchLabelGenerator/GridPaper receber a pasta de destino como parâmetro.
+         */
         $publica = app()->publicPath();
 
         /** O GridPaper grava em public_path('img'): durante a sombra a pasta pública aponta para sombra_dir */

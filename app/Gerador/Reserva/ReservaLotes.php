@@ -2,13 +2,14 @@
 
 declare(strict_types=1);
 
-namespace App\Gerador\Montagem;
+namespace App\Gerador\Reserva;
 
 use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
 use App\Gerador\LotesLiberaveis;
+use App\Gerador\SqlServer;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
 use Carbon\CarbonImmutable;
@@ -20,9 +21,6 @@ use Throwable;
 /** Reserva os lotes liberáveis de uma loja numa notificação MONTANDO (spec 8.4) e a desfaz quando a montagem falha */
 final readonly class ReservaLotes
 {
-    /** Limite de parâmetros do SQL Server é 2.100: blocos de 2.000 */
-    private const BLOCO = 2000;
-
     public function __construct(private LotesLiberaveis $liberaveis) {}
 
     /**
@@ -54,7 +52,7 @@ final readonly class ReservaLotes
             ]);
 
             $reservados = 0;
-            foreach ($tipos->keys()->chunk(self::BLOCO) as $bloco) {
+            foreach ($tipos->keys()->chunk(SqlServer::MAX_PARAMETROS_POR_BLOCO) as $bloco) {
                 $reservados += GeradorLote::query()
                     ->whereIn('LOTE_ID', $bloco->values()->all())
                     ->where('LOJA', $loja)
@@ -128,7 +126,7 @@ final readonly class ReservaLotes
             ->map(fn ($id): int => (int) $id);
         $erroLote = mb_substr('Liberação falhou: '.$mensagem, 0, 1000);
 
-        foreach ($ids->chunk(self::BLOCO) as $bloco) {
+        foreach ($ids->chunk(SqlServer::MAX_PARAMETROS_POR_BLOCO) as $bloco) {
             GeradorLote::query()
                 ->whereIn('LOTE_ID', $bloco->values()->all())
                 ->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)

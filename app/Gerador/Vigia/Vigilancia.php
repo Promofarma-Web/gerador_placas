@@ -63,8 +63,8 @@ final readonly class Vigilancia
             }
         }
 
-        $resumo = $this->resumoDaManha->resumo($contexto);
-        if ($resumo !== null) {
+        $resumo = $this->resumoDaManha->calcular($contexto);
+        if ($resumo !== null && $this->resumoDaManha->marcarEmitido($contexto->agora)) {
             // Resumo não é alerta: nível info, no mesmo canal
             Log::channel('stack')->info('gerador.vigia.resumo_manha', $resumo);
         }

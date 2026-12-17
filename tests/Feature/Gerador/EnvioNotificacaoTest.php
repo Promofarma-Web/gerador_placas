@@ -7,7 +7,9 @@ use App\Enums\Gerador\LoteStatus;
 use App\Enums\Gerador\Modo;
 use App\Enums\Gerador\NotificacaoStatus;
 use App\Enums\Gerador\NotificacaoTipo;
-use App\Gerador\EnvioNotificacao;
+use App\Gerador\Envio\EnvioNotificacaoIntranet;
+use App\Gerador\Envio\RegistroRequisicao;
+use App\Gerador\Envio\TravaNotificacao;
 use App\Gerador\RegistrosNotificacao;
 use App\Models\Gerador\GeradorGondolaVigente;
 use App\Models\Gerador\GeradorLote;
@@ -111,7 +113,7 @@ class EnvioNotificacaoTest extends TestCase
 
     private function enviar(GeradorNotificacao $n, bool $comPendentes = true): void
     {
-        app(EnvioNotificacao::class)->enviar($n, (new RegistrosNotificacao)->daNotificacao($n), $comPendentes);
+        app(EnvioNotificacaoIntranet::class)->enviar($n, (new RegistrosNotificacao)->daNotificacao($n), $comPendentes);
     }
 
     private function pdfs(): int
@@ -163,7 +165,7 @@ class EnvioNotificacaoTest extends TestCase
         $this->configDoEnv($modo, $notificar);
         $n = $this->notificacaoMontada();
 
-        $this->assertFalse(EnvioNotificacao::podeNotificarLojas());
+        $this->assertFalse(app(TravaNotificacao::class)->permite());
         $this->enviar($n);
 
         Http::assertNothingSent();
@@ -401,8 +403,8 @@ class EnvioNotificacaoTest extends TestCase
         $a = GeradorNotificacao::find($n->NOTIFICACAO_ID);
         $b = GeradorNotificacao::find($n->NOTIFICACAO_ID);
 
-        app(EnvioNotificacao::class)->enviar($a, $registros, true);
-        app(EnvioNotificacao::class)->enviar($b, $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($a, $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($b, $registros, true);
 
         Http::assertSentCount(1);
         $this->assertSame(NotificacaoStatus::ENVIADA, $n->fresh()->STATUS);
@@ -418,7 +420,7 @@ class EnvioNotificacaoTest extends TestCase
         $this->enviar($n);
         // Mesmo com o modelo em memória dizendo ERRO (cópia antiga), o banco manda
         $n->STATUS = NotificacaoStatus::ERRO;
-        app(EnvioNotificacao::class)->enviar($n, [], true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n, [], true);
 
         Http::assertNothingSent();
         $this->assertSame(NotificacaoStatus::ENVIO_INCERTO, $n->fresh()->STATUS);
@@ -440,7 +442,7 @@ class EnvioNotificacaoTest extends TestCase
         });
 
         try {
-            app(EnvioNotificacao::class)->enviar($n, $registros, true);
+            app(EnvioNotificacaoIntranet::class)->enviar($n, $registros, true);
             $this->fail('A falha ao concluir precisa subir.');
         } catch (\RuntimeException $e) {
             $this->assertSame('banco caiu', $e->getMessage());
@@ -454,7 +456,7 @@ class EnvioNotificacaoTest extends TestCase
             && $ctx['lotes'] === [$lote->LOTE_ID])->once();
 
         // Retry do job: nada sai de novo
-        app(EnvioNotificacao::class)->enviar(GeradorNotificacao::find($n->NOTIFICACAO_ID), $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar(GeradorNotificacao::find($n->NOTIFICACAO_ID), $registros, true);
         Http::assertSentCount(1);
     }
 
@@ -575,7 +577,7 @@ class EnvioNotificacaoTest extends TestCase
         $n->update(['STATUS' => NotificacaoStatus::ERRO]);
         GeradorLote::query()->where('NOTIFICACAO_ID', $n->NOTIFICACAO_ID)->update(['NOTIFICACAO_ID' => null]);
 
-        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n, $registros, true);
 
         Http::assertNothingSent();
         $this->assertSame(NotificacaoStatus::ERRO, $n->fresh()->STATUS);
@@ -606,13 +608,13 @@ class EnvioNotificacaoTest extends TestCase
         // Estado artificial: DESFEITA, mas o lote ainda PREPARADO com o NOTIFICACAO_ID dela
         $n->update(['STATUS' => NotificacaoStatus::DESFEITA]);
 
-        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n, $registros, true);
         // Nem uma cópia antiga em memória que ainda diga MONTANDO
         $n->STATUS = NotificacaoStatus::MONTANDO;
-        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n, $registros, true);
         // Nem com as chaves desligadas ela vira SOMBRA
         config(['gerador.modo' => 'sombra']);
-        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n, $registros, true);
 
         Http::assertNothingSent();
         $this->assertSame(NotificacaoStatus::DESFEITA, $n->fresh()->STATUS);
@@ -626,8 +628,8 @@ class EnvioNotificacaoTest extends TestCase
         $n = $this->notificacaoMontada();
         // O mesmo produto + template chegando como número e como texto com espaço (CHAR) é uma linha só no upsert
         $registros = [
-            ['requisicao' => 1, 'paths' => ['print-a.pdf'], 'folhas' => [], 'gondola' => [['PRODUTO' => 1001, 'ID_TEMPLATE' => 95, 'PRECO_VENDA' => '9,90']]],
-            ['requisicao' => 2, 'paths' => ['print-b.pdf'], 'folhas' => [], 'gondola' => [['PRODUTO' => '1001 ', 'ID_TEMPLATE' => ' 95', 'PRECO_VENDA' => '9,90']]],
+            new RegistroRequisicao(1, ['print-a.pdf'], collect(), [['PRODUTO' => 1001, 'ID_TEMPLATE' => 95, 'PRECO_VENDA' => '9,90']]),
+            new RegistroRequisicao(2, ['print-b.pdf'], collect(), [['PRODUTO' => '1001 ', 'ID_TEMPLATE' => ' 95', 'PRECO_VENDA' => '9,90']]),
         ];
         $linhasNoUpsert = null;
         DB::listen(function ($q) use (&$linhasNoUpsert) {
@@ -636,7 +638,7 @@ class EnvioNotificacaoTest extends TestCase
             }
         });
 
-        app(EnvioNotificacao::class)->enviar($n, $registros, true);
+        app(EnvioNotificacaoIntranet::class)->enviar($n, $registros, true);
 
         $this->assertSame(1, $linhasNoUpsert);
         $this->assertSame(1, GeradorGondolaVigente::query()->count());

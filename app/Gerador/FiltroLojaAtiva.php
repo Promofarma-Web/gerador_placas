@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
-namespace App\Gerador\Despacho;
+namespace App\Gerador;
 
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
-/** Subconsulta do EXISTS: loja que existe em GERADOR_LOJAS com ATIVA = 'S' (carga de LOJAS.ATIVA, spec 7) */
+/**
+ * Subconsulta do EXISTS: loja que existe em GERADOR_LOJAS com ATIVA = 'S' (carga de LOJAS.ATIVA, spec 7).
+ * Usada pelo despacho (o que preparar e liberar) e pelo vigia (lotes da noite).
+ */
 final class FiltroLojaAtiva
 {
     public static function deLotes(Builder $q): void

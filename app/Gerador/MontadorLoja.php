@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Gerador;
 
 use App\Enums\Gerador\LoteStatus;
+use App\Gerador\Envio\RegistroRequisicao;
 use App\Gerador\Montagem\GravacaoProducao;
 use App\Gerador\Montagem\GravacaoSombra;
 use App\Gerador\Montagem\Gravacoes;
@@ -12,40 +13,29 @@ use App\Gerador\Montagem\MetricasMontagem;
 use App\Gerador\Montagem\Montagem;
 use App\Gerador\Montagem\PlanejadorMontagem;
 use App\Gerador\Montagem\PlanoMontagem;
-use App\Gerador\Montagem\ReservaLotes;
 use App\Models\Gerador\GeradorLote;
 use App\Models\Gerador\GeradorNotificacao;
 use App\Services\Generetor\BatchLabelGenerator;
-use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
 use RuntimeException;
-use Throwable;
 
 /**
- * Monta a liberação de uma loja (spec 8.5, passos 1 a 4). Fachada usada pelo job LiberarLoja:
+ * Monta a liberação de uma loja já reservada (spec 8.5, passos 2 a 4; a reserva é do ReservaLotes):
+ * PlanejadorMontagem (linhas, consolidação, grupos) → imagens → Gravacao do modo da notificação
+ * (GravacaoProducao grava REQUISICOES_* e GERADOR_LOTE_REQUISICOES; GravacaoSombra não grava requisição).
  *
- * - reservar/desfazer: ReservaLotes (notificação MONTANDO com os lotes liberáveis; devolução à fila);
- * - montar: PlanejadorMontagem (linhas, consolidação, grupos) → imagens → Gravacao do modo da notificação
- *   (GravacaoProducao grava REQUISICOES_* e GERADOR_LOTE_REQUISICOES; GravacaoSombra não grava requisição).
+ * Não reserva, não desfaz e não envia: o job LiberarLoja chama ReservaLotes antes e ConclusaoLiberacao
+ * (que chama o EnvioNotificacao) depois que tudo aqui foi gravado.
  *
- * Não envia nada: o envio é só do EnvioNotificacao, chamado pelo job depois que tudo aqui foi gravado.
  * O BatchLabelGenerator é chamado sempre com isSend = false, para nunca disparar os eventos antigos
  * (os listeners deles notificam a loja sem a trava dupla).
  */
 final readonly class MontadorLoja
 {
     public function __construct(
-        private ReservaLotes $reserva,
         private PlanejadorMontagem $planejador,
         private BatchLabelGenerator $gerador,
         private Gravacoes $gravacoes,
     ) {}
-
-    /** @see ReservaLotes::reservar */
-    public function reservar(int $loja, CarbonImmutable $agora): ?GeradorNotificacao
-    {
-        return $this->reserva->reservar($loja, $agora);
-    }
 
     /**
      * Consolida as linhas dos lotes reservados, baixa as imagens que faltam (fora de transação) e grava
@@ -71,25 +61,9 @@ final readonly class MontadorLoja
         return new Montagem($registros, new MetricasMontagem(
             imagensCache: (int) $aquecimento['cached'],
             imagensApi: (int) $aquecimento['downloaded'],
-            pdfs: collect($registros)->sum(fn (array $r): int => count($r['paths'])),
+            pdfs: collect($registros)->sum(fn (RegistroRequisicao $r): int => count($r->paths)),
             cicloId: $cicloId === null ? null : (int) $cicloId,
         ));
-    }
-
-    /** @see ReservaLotes::desfazer */
-    public function desfazer(GeradorNotificacao $n, Throwable|string $motivo): void
-    {
-        $this->reserva->desfazer($n, $motivo);
-    }
-
-    /** A notificação já tem requisições gravadas (montar terminou): só falta enviar */
-    public function montada(GeradorNotificacao $n): bool
-    {
-        return DB::connection('sqlsrv_secondary')
-            ->table('GERADOR_LOTE_REQUISICOES as LR')
-            ->join('GERADOR_LOTES as L', 'L.LOTE_ID', '=', 'LR.LOTE_ID')
-            ->where('L.NOTIFICACAO_ID', $n->NOTIFICACAO_ID)
-            ->exists();
     }
 
     /**

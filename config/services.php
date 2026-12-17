@@ -41,4 +41,9 @@ return [
     'notification' => [
         'url' => env('NOTIFICATION_URL', 'http://notificacao_http:80/api/v1'),
     ],
+
+    // Origens que podem exibir o PDF de /visualizar dentro de um iframe (separadas por espaço).
+    'pdf_viewer' => [
+        'frame_ancestors' => env('PDF_FRAME_ANCESTORS', 'http://pricehub.promofarma.int'),
+    ],
 ];

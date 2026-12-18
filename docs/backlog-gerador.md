@@ -1,4 +1,4 @@
-# Backlog do gerador de placas: estado em 18/12/2026 (fim da manhã)
+# Backlog do gerador de placas: estado em 18/12/2026 (tarde)
 
 Este arquivo serve de handoff para retomar o trabalho em outra conta ou sessão. Para os detalhes, consulte:
 - o runbook da fila: `docs/runbook-gerador-fila.md`;
@@ -18,12 +18,12 @@ Regras da casa, que valem para qualquer sessão:
 
 | Item | Estado |
 |---|---|
-| Servidor `srv-ubuntu` (`/var/docker/nginx/apps/gerador_placas`) | `main` em **`6a43b4b`**, subido em 18/12 por volta das 10:45. Contém a #46 (fila, ainda desligada), a #47 (API do PriceHub) e a #48 (origem no ERP por folha, rota de detalhe e hora `HH:MM:SS`) |
-| Volta para o código anterior | `git -C /var/docker/nginx/apps/gerador_placas checkout 0be3b10` (sem a #48) ou `39a471a` (sem a #46/#47), **só com o timer `inactive`** e só se o journal mostrar erro. Para voltar ao código novo: `git ... switch main` |
+| Servidor `srv-ubuntu` (`/var/docker/nginx/apps/gerador_placas`) | `main` em **`02897a7`**, subido em 18/12 por volta das 14:25. Contém a #46 (fila, ainda desligada), a #47 e a #48 (API do PriceHub), a **#50** (download de imagens em blocos, sem estouro de memória) e a **#51** (API do PriceHub ignora a loja 1) |
+| Volta para o código anterior | `git -C /var/docker/nginx/apps/gerador_placas checkout 90f75b7` (sem a #50/#51), `0be3b10` (sem a #48) ou `39a471a` (sem a #46/#47), **só com o timer `inactive`** e só se o journal mostrar erro. Para voltar ao código novo: `git ... switch main` |
 | Ambiente | `.env` do servidor com **`APP_ENV=production`** e **`APP_DEBUG=false`** desde 18/12 por volta das 11:00. O backup está em `.env.bak-20261218`. A config não está em cache (não existe `bootstrap/cache/config.php`), então mudança no `.env` vale na hora |
-| Timer `gerador-placas-recover.timer` | Roda às **07:15, 07:30**, 08:45, 12:00, 15:00, 18:00 e 22:00. Até 18/12 a primeira execução era às 07:00. Backups: `.timer.bak-20261218` (original) e `.timer.bak-20261218-0715` (sem as 07:30). O script `/usr/local/bin/recuperar-produtos.sh` tem trava `flock` e chama só `products:recover --loja=N --agrupar --paralelo=1`, das lojas 1 a 110. Para disparar à mão, use **só** `sudo systemctl start gerador-placas-recover.service` |
+| Timer `gerador-placas-recover.timer` | Roda às **07:15, 07:30**, 08:45, 12:00, 15:00, 18:00 e 22:00. Até 18/12 a primeira execução era às 07:00. Backups: `.timer.bak-20261218` (original) e `.timer.bak-20261218-0715` (sem as 07:30). O script `/usr/local/bin/recuperar-produtos.sh` tem trava `flock` e chama só `php -d memory_limit=1024M artisan products:recover --loja=N --agrupar --paralelo=1`, das lojas 1 a 110. O **1 GB** entrou em 18/12 por volta das 14:50 (backup `recuperar-produtos.sh.bak-20261218-mem`). Para disparar à mão, use **só** `sudo systemctl start gerador-placas-recover.service` |
 | Fila nova (#46) | No código, mas **desligada**: `modo=sombra` e `notificar_lojas=false`. Os scripts SQL e os containers ainda não subiram |
-| API do PriceHub (#47 + #48) | **No ar** em `http://gerador-placas.promofarma.int/api/pricehub/placas-geradas` e `/{requisicao}`. Validada em 18/12: 401 sem token, 404 para requisição inexistente, listagem e detalhe com dados reais |
+| API do PriceHub (#47 + #48 + #51) | **No ar** em `http://gerador-placas.promofarma.int/api/pricehub/placas-geradas` e `/{requisicao}`. Validada em 18/12: 401 sem token, 404 para requisição inexistente, listagem e detalhe com dados reais. Desde a #51, a loja 1 (`PRICEHUB_LOJAS_IGNORADAS`, padrão `1`) fica de fora |
 | Sessão do Pricehub | Tem o contrato, foi avisada de que a #48 está no ar e ajustou a tela na branch `feat/impressao-lojas`, ainda não em produção, atrás da chave `IMPRESSAO_LOJAS_ATIVO`. Na gôndola, a tela ignora o número de `registros` que é igual ao lote. Foi avisada de que, nas promoções, `registros` tem de 9 a 12 números e que precisa ligar **todos** |
 
 ### Validação do código novo em 18/12
@@ -36,15 +36,31 @@ Regras da casa, que valem para qualquer sessão:
   - As linhas de teste somem sozinhas no passo 4 do job do dia seguinte.
   - A requisição 12848 (gôndola) ficou com `baixado = true` porque foi aberta pelo download.
 
+### Teste de carga em 18/12 (loja 1, 5.000 etiquetas copiadas da loja 43)
+
+| Hora | Código e memória | Fase 1 (imagens) | Falhas | Resultado |
+|---|---|---|---|---|
+| 14:03 | antes da #50, 256 MB | caiu com 2.506 | — | `Allowed memory size of 268435456 bytes exhausted` |
+| 14:09 | antes da #50, 1 GB | 63 s (~79 img/s) | 0 | 7 templates, 21 PDFs, notificação ok |
+| 14:26 | #50 (blocos de 500), 256 MB | 139 s (~36 img/s) | 1 (refeita na fase 2) | ok |
+| 14:41 | #50 com bloco único, 1 GB | 133 s | 0 | ok |
+
+- **A #50 resolve a memória**, e os blocos custam ~5% de tempo (139 s × 133 s no mesmo horário).
+- **A velocidade varia com a carga da API de templates**: as mesmas 5.000 imagens levaram 63 s e 133 s com meia hora de diferença.
+- **O cache nunca aproveita imagem entre lojas**: o corpo da imagem leva o ID da linha (`nameplate_label_printing`) e a loja.
+- A loja 1 recebeu 4 notificações de teste nessa tarde. As 5.000 linhas saem da `_CONTROLE` no passo 4 do job de 19/12.
+
 ---
 
 ## 2. Próximos passos, em ordem
 
 1. **19/12, a partir das 07:35:** conferir as execuções das 07:15 e 07:30 (roteiro na seção 4.1). Ver também se a das 12:00 e a das 15:00 de 18/12 terminaram sem `ERRO`.
-2. **01/01/2027 (etiquetas novas em todas as lojas, mesmos preços, volume muito alto):**
-   - **Pergunta aberta:** como essas etiquetas entram no sistema? Pelo job normal, com encarte de `VALIDADE_DE` 01/01, ou por carga em massa? Dá para gerar em 31/12 à noite?
-   - Quando houver a resposta, montar a consulta (em CTE) que estima as etiquetas por loja e o tempo do timer. A referência é 2 min para ~80 lojas com 1 a 15 imagens cada.
-   - Em 01/01 fica **só o timer**. A fila em sombra pode ser parada em 31/12 se o servidor estiver apertado.
+2. **01/01/2027, etiquetas da Reforma Tributária** (linha "Tributos contidos no preço: R$ xx,xx" em todas as etiquetas e placas):
+   - **Entrega:** as lojas recebem às **07:00**, e **não antes**, porque os preços mudam na madrugada. Em 01/01 fica **só o timer**; a fila em sombra pode ser parada em 31/12.
+   - **Volume:** todos os itens com estoque + demanda > 0 mudam de preço: ~9 mil etiquetas por loja, **~800 mil** na rede. No ritmo do teste de carga, **3 a 6 h** de imagens, conforme a carga da API de templates. Cada loja recebe ~30 links (300 etiquetas por PDF).
+   - **Valor do imposto:** gravado pelo Lucas na procedure do ERP, a partir da `PRODUTOS_PARAMETROS_TRIBUTARIOS_TERCEIROS` (retorno da iMendes; CBS e IBS `*_ALIQUOTA_EFETIVA`, com vigência). O gerador só repassa um campo novo no payload.
+   - **Pendências:** fórmula do Fernando (cobrada desde 16/12); operação fiscal de venda (o "F16 saída SP-SP"); alíquotas de 2027 na tabela (em 18/12, tudo com vigência 2026); teste de impressão dos layouts novos, já criados pelo Marketing; template novo no `Type::doTemplate`.
+   - **Para encurtar a manhã (com o Vini):** escalar a API de templates na virada; tirar o ID da linha da chave do cache, se ele não for impresso, para o mesmo produto e preço virar uma imagem só entre lojas.
 3. **Fase sombra** (runbook §2, depois de 1 ou 2 dias estáveis com o código novo): rodar os scripts 010 → 011 → 020 → 030 com `@MODO='SOMBRA'`, subir os containers da fila e fazer a comparação 090 toda manhã até 30/12.
 4. **Virada para a fila:** segunda semana de janeiro (seção 5).
 5. **Medir carga** (o gate que ficou `NÃO MEDIDO` no `/qualidade`):
@@ -60,10 +76,13 @@ Regras da casa, que valem para qualquer sessão:
 - ~~Resolver a #48~~: revisada, testada (228 testes), mesclada (`6a43b4b`), no servidor e com o Pricehub avisado.
 - ~~D2 (script 122 do PriceHub)~~: respondida (seção 5).
 - `APP_DEBUG=false` e `APP_ENV=production` no servidor.
+- ~~Estouro de memória acima de ~2.500 imagens por loja~~: #50 mesclada (`78e919c`), no servidor e validada com 5.000 imagens em 256 MB. Script do timer com 1 GB de folga.
+- ~~Loja 1 nos números do PriceHub~~: #51 mesclada (`02897a7`) e no servidor.
 
 ### Pendências menores
 - Perguntar ao Viktor quem gerou PDFs à mão para a loja 87 entre 01:08 e 01:56 de 18/12 (20 etiquetas, até 3 vezes) e as reimpressões de 16/12.
 - `storage/app/cache-imagens` cresce sem limpeza até o scheduler da fila subir. Conferir uma vez por dia com `du -sh .../storage/app/cache-imagens`.
+- `storage/app/image-cache/<uuid>`: cada `products:recover` cria uma pasta e apaga no fim. A execução que caiu por memória em 18/12 às 14:03 deixou uma pasta com 2.506 imagens, aguardando o "pode" do Lucas.
 - Levar ao Marcos os pontos de estoque do CD.
 - Avisar o time de pricing: as etapas 1 a 6 da "Precificação Processamento" estão com "Ao falhar → ir para a próxima" (`on_fail_action = 3`). Só a 7 sai com falha. Então o preço é aplicado mesmo que uma etapa anterior falhe.
 - Na virada, pedir ao PriceHub o rótulo de `FILA` em `promocoes_vitrine.ROTULO_ORIGEM_PLACA`. Sem ele, a Vitrine mostra "Outra".
@@ -156,8 +175,10 @@ Serve quando é preciso validar a geração com volume e o timer não tem pendê
    ```bash
    sudo flock -n /var/lock/recuperar-produtos.lock docker exec gerador_placas_php php artisan products:recover --loja=1 --agrupar --paralelo=1 --todos
    ```
-   O timer não gera essas linhas, porque os IDs já constam como gerados em outras lojas. Só o `--todos` gera.
-3. Conferir a notificação e a API (`loja[]=1`). Abrir os PDFs pelo link `/visualizar`, que não marca download.
+   Rode logo depois do `INSERT`: se um ID ainda não foi gerado em nenhuma loja, a próxima execução do timer pega a
+   loja 1, e com milhares de linhas isso atrasa todas as outras lojas (a loja 1 é a primeira do laço).
+3. Conferir a notificação. A API do PriceHub **não mostra a loja 1** desde a #51; para conferir por ela, rode com
+   `PRICEHUB_LOJAS_IGNORADAS` vazio, ou confira no SSMS. Abrir os PDFs pelo link `/visualizar`, que não marca download.
 
 ---
 

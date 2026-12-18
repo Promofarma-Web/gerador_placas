@@ -44,8 +44,10 @@ spec `docs/superpowers/specs/2026-12-16-redesenho-gerador-placas-design.md`.
 ### Caminho antigo (ainda em produção até a virada)
 
 Um timer do systemd (`gerador-placas-recover.timer`: **07:15, 07:30**, 08:45, 12:00, 15:00, 18:00 e 22:00) roda
-`/usr/local/bin/recuperar-produtos.sh`, que chama `products:recover --loja=N --agrupar --paralelo=1` loja a loja
-(1 a 110). O comando gera os PDFs e dispara os eventos e listeners de notificação (`NotifyStore`,
+`/usr/local/bin/recuperar-produtos.sh`, que chama `php -d memory_limit=1024M artisan products:recover --loja=N
+--agrupar --paralelo=1` loja a loja (1 a 110). O limite de 1 GB entrou em 18/12/2026 (backup do script em
+`recuperar-produtos.sh.bak-20261218-mem`): com os 256 MB padrão, uma loja com ~2.500 imagens ou mais derrubava o
+processo. A #50 corrigiu a causa (download em blocos, veja abaixo); o 1 GB fica como folga. O comando gera os PDFs e dispara os eventos e listeners de notificação (`NotifyStore`,
 `NotifyStoreGrouped`). O timer e o script ficam **fora deste repositório**, no servidor. O script tem uma trava
 `flock` (`/var/lock/recuperar-produtos.lock`), então duas execuções nunca rodam juntas. Para disparar à mão, use
 `sudo systemctl start gerador-placas-recover.service`.
@@ -63,6 +65,13 @@ Encadear o job do gerador no fim da "PRICING - Precificação Processamento" (01
 - o "CRM - OPTIN PROMO CLUBE - CORRIGE PREÇOS CLUBE", das 06:00 às 07:00.
 
 Uma placa gerada de madrugada sairia com promoção cancelada ou com o preço do Clube errado.
+
+**Download das imagens.** A fase 1 do `products:recover` busca as imagens na API de templates com 16 pedidos
+simultâneos (`TEMPLATE_API_MAX_CONCORRENCIA`), em blocos de `TEMPLATE_API_BLOCO` imagens (padrão 500). O
+`Http::pool` do Laravel segura a resposta inteira de cada pedido (~100 KB em base64) até terminar; sem os blocos, a
+memória crescia com o volume da loja. Teste de carga de 18/12/2026, loja 1, 5.000 imagens: 63 s às 14:09 e ~133 s
+às 14:41. A velocidade depende da carga da API de templates, não do gerador. Cada PDF leva no máximo 300 etiquetas
+(`BatchLabelGenerator::PER_PAPER`), então uma loja com muitas etiquetas recebe vários links na notificação.
 
 ### Caminho novo (fila por lote)
 
@@ -185,6 +194,7 @@ não notifica e não marca download.
   - Nas promoções (encarte e flexível), ele traz uma **lista**. Em 18/12, uma etiqueta trazia 9 a 12 números.
 - **`GET /api/pricehub/placas-geradas/{requisicao}`** devolve o mesmo registro, com `produtos[]` em cada origem.
   Devolve 404 se a requisição não existe.
+- **Lojas de teste ficam de fora** da listagem e do detalhe (404): `PRICEHUB_LOJAS_IGNORADAS`, padrão `1` (#51).
 - **Respostas de erro:** 401 sem token ou com token errado; 422 para parâmetro inválido. O token vem de
   `PRICEHUB_API_TOKEN`. Se a chave estiver vazia, a rota fica fechada.
 
@@ -252,12 +262,14 @@ Chaves relevantes (nomes e significado; `config/gerador.php` tem os padrões):
 | `QUEUE_CONNECTION` | Driver da fila (`database`) |
 | `DB_CACHE_CONNECTION` | Conexão do cache em banco (locks de `ShouldBeUnique`) |
 | `TEMPLATE_API_MAX_CONCORRENCIA` | Chamadas simultâneas à API de templates (padrão 16) |
+| `TEMPLATE_API_BLOCO` | Imagens por bloco de download (padrão 500); a memória do processo fica no tamanho de um bloco |
 | `GERADOR_LOG_IMPRESSOES` | `compacto` (padrão) ou `desligado` |
 | `GERADOR_VIGIA_CICLO_INICIO`, `GERADOR_VIGIA_CICLO_FIM` | Janela (`HH:MM`) em que o vigia alerta ciclo do job do ERP atrasado; padrão o dia todo |
 | `NOTIFICATION_TIMEOUT` | Timeout, em segundos, do serviço de notificação (padrão 30) |
 | `DB_*` e `DB_*_SECONDARY` | Conexões `sqlsrv` e `sqlsrv_secondary` (host, porta, banco, usuário, senha) |
 | `APP_TOKEN`, `APP_TOKEN_EXPIRATION` | Token da API, gravado pelo login |
 | `PRICEHUB_API_TOKEN` | Token Bearer da API do PriceHub (`openssl rand -hex 32`); vazio = rota fechada |
+| `PRICEHUB_LOJAS_IGNORADAS` | Lojas fora da API do PriceHub, separadas por vírgula (padrão `1`, a loja de teste) |
 | `PDF_FRAME_ANCESTORS` | Origens que podem abrir `/visualizar` em iframe, separadas por espaço |
 | `APP_ENV`, `APP_DEBUG` | Em produção: `production` e `false` desde 18/12/2026. Com `local`, a trava das migrations da fila contra rollback não funciona. Com `APP_DEBUG=true`, todo erro devolve o trace |
 
@@ -298,7 +310,7 @@ scripts/testar.sh --filter BancoGeradorTest  # um teste ou classe
 O script roda o PHPUnit dentro de um container `composer:2` e instala o `vendor/` se faltar. Os testes usam **SQLite
 em memória** (`DB_DATABASE=:memory:` no `phpunit.xml`), nunca um banco real, e `Http::preventStrayRequests()` no
 `tests/TestCase.php`: qualquer chamada HTTP que o teste não simulou falha. Resultado em 18/12/2026, na `main` com a
-#48: **228 testes, 1254 asserções, 1 ignorado** (depende da extensão GD).
+#51: **231 testes, 1269 asserções, 1 ignorado** (depende da extensão GD).
 
 ## 11. Operação
 

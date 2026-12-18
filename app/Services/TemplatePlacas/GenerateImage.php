@@ -145,6 +145,32 @@ final class GenerateImage
 
         File::ensureDirectoryExists($this->cacheDir);
 
+        $falhas = [];
+
+        /**
+         * O Http::pool segura todos os seus PendingRequest até terminar, e cada um guarda o TransferStats
+         * do Guzzle, com a resposta inteira da API (a imagem em base64). Num pool só, a memória crescia
+         * ~100 KB por imagem e estourou 256 MB perto de 2.500 imagens (18/12). Em blocos, cada pool é
+         * liberado antes do próximo, e a memória fica no tamanho de um bloco, qualquer que seja o volume.
+         * O PendingRequest e as closures dele formam ciclos de referência: sem o gc_collect_cycles, o PHP
+         * só os libera quando o coletor resolve rodar, e o bloco anterior continua ocupando a memória.
+         */
+        foreach (array_chunk($bodies, max(1, (int) config('gerador.api_bloco')), true) as $bloco) {
+            $falhas += $this->requestBloco($bloco);
+            gc_collect_cycles();
+        }
+
+        return $falhas;
+    }
+
+    /**
+     * Um Http::pool para um bloco de imagens.
+     *
+     * @param  array<string, array>  $bodies  corpo da requisição indexado pela chave do cache
+     * @return array<string, string> mensagem de erro por chave do cache
+     */
+    private function requestBloco(array $bodies): array
+    {
         $concurrency = max(1, (int) config('gerador.api_concorrencia'));
         $timeout = (int) config('gerador.api_timeout');
 
@@ -153,7 +179,7 @@ final class GenerateImage
         /**
          * O segundo argumento do Http::pool é a janela: uma requisição nova entra assim que outra termina.
          * Cada imagem é gravada no cache por afterResponse, assim que chega; o pool só guarda um marcador
-         * vazio no lugar da resposta, então a memória não cresce com o número de etiquetas.
+         * vazio no lugar da resposta.
          */
         $responses = Http::pool(function (Pool $pool) use ($bodies, $timeout, &$falhas): array {
             return array_map(

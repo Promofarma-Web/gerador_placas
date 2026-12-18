@@ -244,6 +244,63 @@ class GenerateImageTest extends TestCase
         app(GenerateImage::class)->caminhos($this->payload([['product' => 77]]));
     }
 
+    public function test_blocos_nao_perdem_imagens_nem_falhas(): void
+    {
+        // Bloco de 2 com 5 imagens: 3 pools; a falha cai no último bloco e mantém a chave certa.
+        config(['gerador.api_bloco' => 2]);
+        Http::fake(fn (Request $request) => ($request['payload']['product'] ?? null) === 5
+            ? Http::response('erro', 500)
+            : $this->resposta($this->jpegBytes()));
+
+        $r = app(GenerateImage::class)->aquecer([
+            $this->payload(array_map(fn (int $p): array => ['product' => $p], range(1, 5))),
+        ]);
+
+        Http::assertSentCount(5);
+        $this->assertSame(5, $r['total']);
+        $this->assertSame(4, $r['downloaded']);
+        $this->assertSame(1, $r['failed']);
+        $this->assertCount(4, glob($this->cache.'/*.jpg'));
+        $this->assertMatchesRegularExpression('/\A[0-9a-f]{40}\z/', (string) array_key_first($r['falhas']));
+    }
+
+    public function test_memoria_nao_cresce_com_o_numero_de_imagens(): void
+    {
+        // Sem Http::fake (ele guarda toda resposta de propósito): um middleware responde no lugar da API
+        // e chama o on_stats como o Guzzle faz de verdade. O PendingRequest guarda esse TransferStats,
+        // com a resposta inteira dentro; o Http::pool segura todos os PendingRequest até terminar.
+        // Em produção (18/12) isso estourou 256 MB perto de 2.500 imagens de ~100 KB.
+        $imagem = json_encode([
+            'status' => 'success',
+            'image' => 'data:image/jpeg;base64,'.base64_encode($this->jpegBytes().str_repeat("\0", 200_000)),
+        ]);
+
+        Http::globalMiddleware(fn (callable $handler) => function ($request, array $options) use ($imagem) {
+            $response = new \GuzzleHttp\Psr7\Response(200, ['Content-Type' => 'application/json'], $imagem);
+
+            if (isset($options['on_stats'])) {
+                ($options['on_stats'])(new \GuzzleHttp\TransferStats($request, $response, 0.01));
+            }
+
+            return \GuzzleHttp\Promise\Create::promiseFor($response);
+        });
+
+        config(['gerador.api_bloco' => 20]);
+        $payload = $this->payload(array_map(fn (int $p): array => ['product' => $p], range(1, 300)));
+
+        gc_collect_cycles();
+        memory_reset_peak_usage();
+        $antes = memory_get_usage();
+
+        $r = app(GenerateImage::class)->aquecer([$payload]);
+
+        $pico = memory_get_peak_usage() - $antes;
+
+        $this->assertSame(300, $r['downloaded']);
+        // 300 respostas de ~270 KB presas dariam ~80 MB; em blocos de 20, poucos MB.
+        $this->assertLessThan(30 * 1024 * 1024, $pico, sprintf('Pico de %.1f MB', $pico / 1024 / 1024));
+    }
+
     public function test_data_url_sem_virgula_e_invalida(): void
     {
         Http::fake(['*' => Http::response(['status' => 'success', 'image' => 'semvirgula'])]);

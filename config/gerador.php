@@ -24,6 +24,8 @@ return [
     'montando_dir' => storage_path('app/montando'),
 
     'api_concorrencia' => (int) env('TEMPLATE_API_MAX_CONCORRENCIA', 16),
+    // Imagens por Http::pool: a memória do download fica no tamanho de um bloco (~100 KB por imagem).
+    'api_bloco' => (int) env('TEMPLATE_API_BLOCO', 500),
     'api_timeout' => 60,
 
     // Horário em que o vigia confere o ciclo do job do ERP (HH:MM, fim exclusivo; início > fim atravessa

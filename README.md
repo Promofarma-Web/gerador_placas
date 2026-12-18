@@ -73,6 +73,11 @@ memória crescia com o volume da loja. Teste de carga de 18/12/2026, loja 1, 5.0
 às 14:41. A velocidade depende da carga da API de templates, não do gerador. Cada PDF leva no máximo 300 etiquetas
 (`BatchLabelGenerator::PER_PAPER`), então uma loja com muitas etiquetas recebe vários links na notificação.
 
+**Cache de imagens.** A chave ignora a loja, o ID da linha e a quantidade: o mesmo produto, com o mesmo preço e o
+mesmo template, vira uma imagem só. O cache dura um processo (`storage/app/image-cache/<uuid>`, apagado no fim). Como
+o script do timer roda cada loja num processo, o timer não reaproveita imagem entre lojas; o `products:recover` sem
+`--loja` reaproveita. Teste de 18/12: 10.004 etiquetas de duas lojas viraram 5.675 imagens.
+
 ### Caminho novo (fila por lote)
 
 1. O job do ERP ganha um passo, **Publicar lotes do gerador**, que grava um registro por lote e loja em

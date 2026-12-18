@@ -36,7 +36,7 @@ Regras da casa, que valem para qualquer sessão:
   - As linhas de teste somem sozinhas no passo 4 do job do dia seguinte.
   - A requisição 12848 (gôndola) ficou com `baixado = true` porque foi aberta pelo download.
 
-### Teste de carga em 18/12 (loja 1, 5.000 etiquetas copiadas da loja 43)
+### Teste de carga em 18/12 (loja 1, etiquetas copiadas das lojas 43 e 40)
 
 | Hora | Código e memória | Fase 1 (imagens) | Falhas | Resultado |
 |---|---|---|---|---|
@@ -44,11 +44,25 @@ Regras da casa, que valem para qualquer sessão:
 | 14:09 | antes da #50, 1 GB | 63 s (~79 img/s) | 0 | 7 templates, 21 PDFs, notificação ok |
 | 14:26 | #50 (blocos de 500), 256 MB | 139 s (~36 img/s) | 1 (refeita na fase 2) | ok |
 | 14:41 | #50 com bloco único, 1 GB | 133 s | 0 | ok |
+| 16:14 | #50, 1 GB, **10.004 etiquetas** (43 + 40) | 120 s para **5.675 imagens** (~47 img/s) | 0 | fase 2 em **6 s**, inclusive o template 94 com 7.270 etiquetas; 7 templates, notificação ok |
 
 - **A #50 resolve a memória**, e os blocos custam ~5% de tempo (139 s × 133 s no mesmo horário).
 - **A velocidade varia com a carga da API de templates**: as mesmas 5.000 imagens levaram 63 s e 133 s com meia hora de diferença.
-- **O cache nunca aproveita imagem entre lojas**: o corpo da imagem leva o ID da linha (`nameplate_label_printing`) e a loja.
-- A loja 1 recebeu 4 notificações de teste nessa tarde. As 5.000 linhas saem da `_CONTROLE` no passo 4 do job de 19/12.
+- **A fase 2 (PDFs) aguenta o volume de 01/01**: 10 mil etiquetas em 6 s, ainda com 256 MB no processo filho.
+- **O cache aproveita imagem entre lojas**, ao contrário do que este backlog dizia antes: a chave (`GenerateImage::key`) ignora `store`, `nameplate_label_printing` e `quantity`. Mesmo produto, mesmo preço e mesmo template viram uma imagem só: as 10.004 etiquetas das lojas 43 e 40 deram 5.675 imagens (43% reaproveitadas).
+- **Por que o timer mostra "0 já baixadas por outra loja"**: o script roda cada loja num `docker exec` separado, e cada processo tem o próprio cache (`storage/app/image-cache/<uuid>`, apagado no fim). Sem `--loja`, o `products:recover` baixa as imagens de todas as lojas no mesmo cache.
+- A loja 1 recebeu 5 notificações de teste nessa tarde, que não aparecem no PriceHub (#51). As 10.004 linhas saem da `_CONTROLE` no passo 4 do job de 19/12.
+
+### Histórico de 01/12 (o ensaio de 01/01)
+- Virada de mês com troca grande: **17 GB de PDF** no dia, ~400 mil etiquetas.
+- A execução das 07:00 levou 2 h (até 09:01) e falhou em quase todas as lojas com volume: `Tried to bind parameter number 2101` (limite de 2.100 parâmetros do SQL Server). No dia foram 411 "ERRO na recuperação". Corrigido no mesmo dia (`41563b5`, consultas por ID em blocos de 2.000) e validado em 18/12 com ~4 mil e ~7 mil IDs num template.
+- Depois da correção, execuções manuais às 17:58 e 18:16 (interrompidas) e a das 18:28, que terminou às 21:26: **~3 h** para o que faltava.
+
+### Disco em 18/12
+- `/` com 491 GB: **85 GB livres** (83%) depois do `docker builder prune -f` (liberou ~12 GB de cache de build).
+- `public/img`: 37 GB, quase tudo de dois dias, **01/12 (17 GB)** e **16/12 (11 GB)**. Um dia normal gera de 0,03 a 0,3 GB.
+- PDF: ~43 KB por etiqueta (216 MB para 5.000). 01/01 com ~900 mil etiquetas ≈ **39 GB**, deixando ~46 GB livres (~91%).
+- Ainda recuperável: 73,6 GB de imagens Docker sem container, mas o servidor é compartilhado; só com quem cuida das outras aplicações.
 
 ---
 
@@ -57,10 +71,12 @@ Regras da casa, que valem para qualquer sessão:
 1. **19/12, a partir das 07:35:** conferir as execuções das 07:15 e 07:30 (roteiro na seção 4.1). Ver também se a das 12:00 e a das 15:00 de 18/12 terminaram sem `ERRO`.
 2. **01/01/2027, etiquetas da Reforma Tributária** (linha "Tributos contidos no preço: R$ xx,xx" em todas as etiquetas e placas):
    - **Entrega:** as lojas recebem às **07:00**, e **não antes**, porque os preços mudam na madrugada. Em 01/01 fica **só o timer**; a fila em sombra pode ser parada em 31/12.
-   - **Volume:** todos os itens com estoque + demanda > 0 mudam de preço: ~9 mil etiquetas por loja, **~800 mil** na rede. No ritmo do teste de carga, **3 a 6 h** de imagens, conforme a carga da API de templates. Cada loja recebe ~30 links (300 etiquetas por PDF).
+   - **Volume:** todos os itens com estoque + demanda > 0 mudam de preço: ~10 mil etiquetas por loja, **~900 mil** na rede (10 mil produtos × 90 lojas). Cada loja recebe ~35 links (300 etiquetas por PDF) e imprime ~400 folhas.
+   - **Tempo, pelo timer normal** (uma loja por processo, sem cache entre lojas): **3 a 6 h** de imagens a partir das 07:15, conforme a carga da API de templates; as lojas recebem uma a uma.
+   - **Tempo, num processo só** (`products:recover --agrupar` sem `--loja`, ou com a lista das lojas): o cache vale entre lojas, e as lojas de SP têm quase os mesmos preços. As ~900 mil etiquetas devem cair para dezenas de milhares de imagens: **minutos** de imagens e ~10 min de PDFs. Cuidados: todas as lojas recebem juntas, no fim; e um erro fatal derruba todas, não só uma. **Decidir antes da virada**; dá para medir as imagens únicas de uma manhã sem gerar nada, com uma alteração pequena no código.
    - **Valor do imposto:** gravado pelo Lucas na procedure do ERP, a partir da `PRODUTOS_PARAMETROS_TRIBUTARIOS_TERCEIROS` (retorno da iMendes; CBS e IBS `*_ALIQUOTA_EFETIVA`, com vigência). O gerador só repassa um campo novo no payload.
    - **Pendências:** fórmula do Fernando (cobrada desde 16/12); operação fiscal de venda (o "F16 saída SP-SP"); alíquotas de 2027 na tabela (em 18/12, tudo com vigência 2026); teste de impressão dos layouts novos, já criados pelo Marketing; template novo no `Type::doTemplate`.
-   - **Para encurtar a manhã (com o Vini):** escalar a API de templates na virada; tirar o ID da linha da chave do cache, se ele não for impresso, para o mesmo produto e preço virar uma imagem só entre lojas.
+   - **Para encurtar a manhã (com o Vini):** escalar a API de templates na virada, se 01/01 ficar no timer normal.
 3. **Fase sombra** (runbook §2, depois de 1 ou 2 dias estáveis com o código novo): rodar os scripts 010 → 011 → 020 → 030 com `@MODO='SOMBRA'`, subir os containers da fila e fazer a comparação 090 toda manhã até 30/12.
 4. **Virada para a fila:** segunda semana de janeiro (seção 5).
 5. **Medir carga** (o gate que ficou `NÃO MEDIDO` no `/qualidade`):

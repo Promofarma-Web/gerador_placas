@@ -1,11 +1,38 @@
 {
-  "gerado_em": "2026-12-18T10:40:00",
-  "commit": "99b50ac+pricehub",
-  "cobertura": {"gerador": 97.5, "jobs": 96.5, "listeners": 25.0, "events": 50.0, "http": 33.5, "pricehub": 100.0},
-  "complexidade": {"gerador": {"media": 1.9, "pior": 12},
-                   "jobs": {"media": 2.1, "pior": 8},
-                   "listeners": {"media": 1.3, "pior": 2},
-                   "events": {"media": 1.0, "pior": 1},
-                   "http": {"media": 1.3, "pior": 4},
-                   "pricehub": {"media": 2.5, "pior": 4}}
+  "gerado_em": "2026-12-18T18:10:00",
+  "commit": "0be3b10+origem",
+  "cobertura": {
+    "gerador": 97.2,
+    "jobs": 96.5,
+    "listeners": 25.0,
+    "events": 50.0,
+    "http": 34.4,
+    "pricehub": 100.0
+  },
+  "complexidade": {
+    "gerador": {
+      "media": 1.9,
+      "pior": 12
+    },
+    "jobs": {
+      "media": 2.1,
+      "pior": 8
+    },
+    "listeners": {
+      "media": 1.3,
+      "pior": 2
+    },
+    "events": {
+      "media": 1.0,
+      "pior": 1
+    },
+    "http": {
+      "media": 1.4,
+      "pior": 4
+    },
+    "pricehub": {
+      "media": 1.9,
+      "pior": 4
+    }
+  }
 }

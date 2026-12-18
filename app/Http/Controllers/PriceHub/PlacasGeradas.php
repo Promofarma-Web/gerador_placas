@@ -45,4 +45,14 @@ final class PlacasGeradas
             'registros' => $query->buscar($de->toDateString(), $ate->toDateString(), $lojas),
         ]);
     }
+
+    /** GET /api/pricehub/placas-geradas/{requisicao}: o mesmo registro, com os produtos de cada origem */
+    public function detalhe(int $requisicao, PlacasGeradasQuery $query): JsonResponse
+    {
+        $registro = $query->detalhe($requisicao);
+
+        return $registro === null
+            ? response()->json(['message' => 'Requisição não encontrada.'], 404)
+            : response()->json($registro);
+    }
 }

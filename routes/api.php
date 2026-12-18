@@ -37,4 +37,7 @@ Route::get('recoverTemplatesProducts', RecoverTemplatesProducts::class);
 Route::get('recoverTypePage', RecoverTypePage::class);
 
 // PriceHub: placas e etiquetas já geradas por loja e dia (só leitura, token próprio)
-Route::get('pricehub/placas-geradas', PlacasGeradas::class)->middleware(TokenPriceHub::class);
+Route::middleware(TokenPriceHub::class)->group(function () {
+    Route::get('pricehub/placas-geradas', PlacasGeradas::class);
+    Route::get('pricehub/placas-geradas/{requisicao}', [PlacasGeradas::class, 'detalhe'])->whereNumber('requisicao');
+});

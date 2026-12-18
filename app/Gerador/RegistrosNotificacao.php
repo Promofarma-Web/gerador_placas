@@ -104,14 +104,18 @@ final class RegistrosNotificacao
 
     /**
      * ETIQUETA_PLACAS_RESULTADO fica no outro banco: uma consulta por bloco de ids, chave = ID.
-     * Público porque a API do PriceHub (PlacasGeradasQuery) lê as mesmas linhas.
+     * Público porque a API do PriceHub (PlacasGeradasQuery) lê as mesmas linhas, com colunas a mais ($extras).
+     *
+     * @param  list<string>  $extras
      */
-    public function linhas(Collection $ids): Collection
+    public function linhas(Collection $ids, array $extras = []): Collection
     {
+        $colunas = array_values(array_unique([...self::COLUNAS, ...$extras]));
+
         return $ids->chunk(SqlServer::MAX_PARAMETROS_POR_BLOCO)
             ->flatMap(fn (Collection $bloco) => DB::connection('sqlsrv')
                 ->table('ETIQUETA_PLACAS_RESULTADO')
-                ->select(self::COLUNAS)
+                ->select($colunas)
                 ->whereIn('ID', $bloco->values()->all())
                 ->get()
                 ->map(fn (object $linha): object => LinhaResultado::normalizar($linha)))

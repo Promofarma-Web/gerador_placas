@@ -19,6 +19,14 @@ Accept: application/json
 | `ate` | não (padrão = `de`) | `AAAA-MM-DD`, maior ou igual a `de`, **no máximo 7 dias** contando `de` |
 | `loja[]` | não (padrão = todas) | inteiros, até 500 |
 
+### Detalhe de uma requisição (com produtos)
+
+```
+GET /api/pricehub/placas-geradas/{requisicao}
+```
+
+Devolve o mesmo registro da listagem. A diferença é que, em cada `folhas[].origens[]`, vem também `produtos[]`, com `produto`, `descricao` e `impressoes`. Requisição inexistente devolve 404.
+
 ### Respostas
 
 | Situação | Código | Corpo |
@@ -49,7 +57,8 @@ O token é um segredo compartilhado. O gerador lê de `PRICEHUB_API_TOKEN` e o P
       "etiquetas_sem_detalhe": 0,
       "folhas": [
         {"tipo_folha": "Folha Picotada Branca", "cor": "#FFFFFF", "cor_nome": "Branca",
-         "tipo": "Alterações de Preço", "procfit_tipo": "ETIQUETAS_GONDULA", "etiquetas": 14}
+         "tipo": "Alterações de Preço", "procfit_tipo": "ETIQUETAS_GONDULA", "etiquetas": 14, "impressoes": 14,
+         "origens": [{"lote_erp": 635121, "registro_controle": null, "etiquetas": 14, "impressoes": 14}]}
       ],
       "pdfs": [
         {"arquivo": "print-18-12-2026-102-gondola-845120_20261218084612.pdf",
@@ -69,9 +78,11 @@ O token é um segredo compartilhado. O gerador lê de `PRICEHUB_API_TOKEN` e o P
       "etiquetas_sem_detalhe": 0,
       "folhas": [
         {"tipo_folha": "Folha Picotada Amarela", "cor": "#FFFF00", "cor_nome": "Amarela",
-         "tipo": "Desconto % na Segunda Unidade", "procfit_tipo": "PROMOCOES_AGRUPAMENTOS", "etiquetas": 2},
+         "tipo": "Desconto % na Segunda Unidade", "procfit_tipo": "PROMOCOES_AGRUPAMENTOS", "etiquetas": 2, "impressoes": 2,
+         "origens": [{"lote_erp": 640210, "registro_controle": "4512", "etiquetas": 2, "impressoes": 2}]},
         {"tipo_folha": "Folha Picotada Amarela", "cor": "#FFFF00", "cor_nome": "Amarela",
-         "tipo": "De/Por", "procfit_tipo": "TABELAS_ENCARTES_TABLOIDE", "etiquetas": 1}
+         "tipo": "De/Por", "procfit_tipo": "TABELAS_ENCARTES_TABLOIDE", "etiquetas": 1, "impressoes": 1,
+         "origens": [{"lote_erp": 640233, "registro_controle": "118", "etiquetas": 1, "impressoes": 1}]}
       ],
       "pdfs": [{"arquivo": "…pdf", "url": "https://<gerador>/visualizar/…pdf"}]
     }
@@ -96,9 +107,11 @@ Cada registro é **um PDF gerado**, a mesma unidade de uma linha da notificaçã
 | `formato` | Layout pelo template: `reduzida` (91–93), `unica` (94–95) ou `grande` (os demais, placas) |
 | `origem` | `PADRAO` = geração normal (timer); `COMANDO` = reimpressão manual; `FILA` = geração pela fila nova |
 | `baixado` | `true` se a loja clicou em "Clique aqui para o Download" (`DOWNLOAD_REALIZADO = 'S'`) |
-| `etiquetas` | Quantas etiquetas ou placas entraram no PDF (uma por produto) |
+| `etiquetas` | Quantos produtos (etiquetas ou placas distintas) entraram no PDF |
+| `impressoes` | Quantas cópias saem na impressão: soma de `TOTAL_IMPRESSOES`, que é o `quantity` enviado ao gerador; nulo ou 0 conta 1 |
 | `etiquetas_sem_detalhe` | Quantas delas não foram encontradas no ERP para dizer a folha. Normalmente 0 |
 | `folhas[]` | Folhas do PDF, com a quantidade de etiquetas em cada uma (soma = `etiquetas - etiquetas_sem_detalhe`) |
+| `folhas[].origens[]` | De onde as etiquetas da folha vieram no ERP. `lote_erp` é o `IMPRESSAO_ETIQUETA_PLACA`, o lote de impressão. `registro_controle` é o `REGISTRO_CONTROLE`, o número do registro: encarte (`TABELAS_ENCARTES`), flexível (`PROMOCAO_ERP_FLEX_LOTE.ERP_ID`) ou convênio do PromoClube. Na gôndola, o caminho é o `lote_erp`. Cada origem traz `etiquetas` e `impressoes` |
 | `pdfs[]` | Arquivos do PDF; `url` abre o PDF só para visualizar (`/visualizar`, pode ir em iframe), sem marcar download |
 
 ### Campos de cada folha
@@ -133,6 +146,10 @@ Sugestões para a tela do PriceHub:
 - pintar a linha com `cor`;
 - separar `baixado = false` como pendência da loja;
 - destacar `origem = COMANDO`, que é reimpressão e pode indicar duplicidade.
+
+## PDF inteiro, não por registro
+
+A `url` de `/visualizar` abre o **PDF inteiro da requisição**. Esse PDF tem todas as folhas daquele template na loja e pode juntar mais de uma promoção. O gerador não guarda em qual página cada produto ou registro caiu, então hoje não dá para pedir só as páginas de um registro. Para ligar folha e promoção, use `origens` e o detalhe com `produtos`.
 
 ## Limites
 

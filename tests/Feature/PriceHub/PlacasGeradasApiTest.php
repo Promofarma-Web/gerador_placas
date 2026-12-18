@@ -125,6 +125,7 @@ class PlacasGeradasApiTest extends TestCase
                 'origens' => [[
                     'lote_erp' => 635121,
                     'registro_controle' => null,
+                    'registros' => [],
                     'etiquetas' => 2,
                     'impressoes' => 3,
                 ]],
@@ -207,15 +208,15 @@ class PlacasGeradasApiTest extends TestCase
         $ids = [
             Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCOES_FLEXIVEIS', 'COR_PLANO_FUNDO' => 'FFFF00', 'IMPRESSAO_ETIQUETA_PLACA' => 10, 'REGISTRO_CONTROLE' => ' 4512 ']),
             Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCOES_FLEXIVEIS', 'COR_PLANO_FUNDO' => 'FFFF00', 'IMPRESSAO_ETIQUETA_PLACA' => 10, 'REGISTRO_CONTROLE' => '4512', 'PRODUTO' => 2]),
-            Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCOES_FLEXIVEIS', 'COR_PLANO_FUNDO' => 'FFFF00', 'IMPRESSAO_ETIQUETA_PLACA' => 11, 'REGISTRO_CONTROLE' => '4600', 'PRODUTO' => 3]),
+            Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCOES_FLEXIVEIS', 'COR_PLANO_FUNDO' => 'FFFF00', 'IMPRESSAO_ETIQUETA_PLACA' => 11, 'REGISTRO_CONTROLE' => '4600, 4601,abc,4600', 'PRODUTO' => 3]),
         ];
         $this->requisicao(['TEMPLATE_ID' => 10], $ids);
 
         $origens = $this->consultar('?de=2026-12-18')->assertOk()->json('registros.0.folhas.0.origens');
 
         $this->assertSame([
-            ['lote_erp' => 10, 'registro_controle' => '4512', 'etiquetas' => 2, 'impressoes' => 2],
-            ['lote_erp' => 11, 'registro_controle' => '4600', 'etiquetas' => 1, 'impressoes' => 1],
+            ['lote_erp' => 10, 'registro_controle' => '4512', 'registros' => [4512], 'etiquetas' => 2, 'impressoes' => 2],
+            ['lote_erp' => 11, 'registro_controle' => '4600, 4601,abc,4600', 'registros' => [4600, 4601], 'etiquetas' => 1, 'impressoes' => 1],
         ], $origens);
     }
 
@@ -246,5 +247,14 @@ class PlacasGeradasApiTest extends TestCase
         $this->consultar('/999')->assertStatus(404);
         $this->consultar('/999', null)->assertStatus(401);
         $this->consultar('/abc')->assertStatus(404);
+    }
+
+    public function test_registro_controle_em_texto_nao_vira_numero(): void
+    {
+        $this->requisicao([], [Fabrica::resultado(['REGISTRO_CONTROLE' => 'GONDOLA-XYZ'])]);
+
+        $this->consultar('?de=2026-12-18')
+            ->assertJsonPath('registros.0.folhas.0.origens.0.registro_controle', 'GONDOLA-XYZ')
+            ->assertJsonPath('registros.0.folhas.0.origens.0.registros', []);
     }
 }

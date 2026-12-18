@@ -136,6 +136,7 @@ final class PlacasGeradasQuery
                 $origem = [
                     'lote_erp' => self::lote($grupo->first()),
                     'registro_controle' => self::registro($grupo->first()),
+                    'registros' => self::numeros(self::registro($grupo->first())),
                     'etiquetas' => $grupo->count(),
                     'impressoes' => self::impressoes($grupo),
                 ];
@@ -169,6 +170,24 @@ final class PlacasGeradasQuery
         $valor = trim((string) $linha->REGISTRO_CONTROLE);
 
         return $valor === '' ? null : $valor;
+    }
+
+    /**
+     * REGISTRO_CONTROLE pode trazer uma lista separada por vírgula ("4512,4600"): devolve só os números
+     * inteiros válidos, sem repetir, na ordem em que vieram. Texto que não é número fica de fora.
+     *
+     * @return list<int>
+     */
+    private static function numeros(?string $registro): array
+    {
+        if ($registro === null) {
+            return [];
+        }
+
+        return array_values(array_unique(array_map(
+            'intval',
+            array_filter(array_map('trim', explode(',', $registro)), fn (string $parte): bool => ctype_digit($parte)),
+        )));
     }
 
     /** Cópias de cada etiqueta (TOTAL_IMPRESSOES, que vai como quantity ao gerador); nulo ou zero conta 1 */

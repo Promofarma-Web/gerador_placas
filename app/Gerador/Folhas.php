@@ -21,16 +21,30 @@ final class Folhas
 
     /**
      * Mesmas folhas de deLinhas, com quantas linhas (etiquetas/placas) caem em cada uma.
-     * Usado pela API do PriceHub, que precisa do volume e não só da lista.
      *
      * @return Collection<int, array{tipo_folha: mixed, cor: string, cor_nome: mixed, promocao: mixed, tipo: mixed, procfit_tipo: ?string, etiquetas: int}>
      */
     public function comQuantidade(Collection $linhas): Collection
     {
+        return $this->agrupar($linhas)
+            ->map(fn (array $grupo): array => $grupo['folha'] + ['etiquetas' => $grupo['linhas']->count()])
+            ->values();
+    }
+
+    /**
+     * Linhas separadas por folha (mesma chave de deLinhas). Usado pela API do PriceHub, que precisa
+     * do volume e da origem no ERP de cada folha.
+     *
+     * @return Collection<int, array{folha: array<string, mixed>, linhas: Collection<int, object>}>
+     */
+    public function agrupar(Collection $linhas): Collection
+    {
         return $linhas
-            ->map(fn (object $linha): array => $this->item($linha) + ['procfit_tipo' => $linha->PROCFIT_TIPO])
-            ->groupBy(fn (array $item): string => self::chave($item))
-            ->map(fn (Collection $grupo): array => $grupo->first() + ['etiquetas' => $grupo->count()])
+            ->groupBy(fn (object $linha): string => self::chave($this->item($linha)))
+            ->map(fn (Collection $grupo): array => [
+                'folha' => $this->item($grupo->first()) + ['procfit_tipo' => $grupo->first()->PROCFIT_TIPO],
+                'linhas' => $grupo->values(),
+            ])
             ->values();
     }
 

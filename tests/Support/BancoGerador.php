@@ -45,6 +45,7 @@ trait BancoGerador
                     $t->increments('ID');
                 }
                 $t->decimal('IMPRESSAO_ETIQUETA_PLACA', 15, 0)->nullable();
+                $t->text('REGISTRO_CONTROLE')->nullable();
                 $t->integer('LOJA')->nullable();
                 $t->integer('PRODUTO')->nullable();
                 $t->integer('FAMILIA_PRODUTO')->nullable();

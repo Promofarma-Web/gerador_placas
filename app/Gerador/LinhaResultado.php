@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Gerador;
 
+use App\Enums\Type;
 use App\Enums\TypePages;
 
 /** Linha da ETIQUETA_PLACAS_RESULTADO como a fila a lê: colunas e normalização (extraído de DailyProductsQuery) */
@@ -54,11 +55,7 @@ final class LinhaResultado
             }
         }
 
-        $item->TIPO_TEMPLATE = match (true) {
-            in_array((int) $item->ID_TEMPLATE, [91, 92, 93]) => 1,
-            in_array((int) $item->ID_TEMPLATE, [94, 95]) => 3,
-            default => 2,
-        };
+        $item->TIPO_TEMPLATE = Type::doTemplate((int) $item->ID_TEMPLATE)->value;
 
         /** Valor da tabela antes da troca abaixo, usado no Por_2 do Promoclube */
         $item->PRECO_PROMOCAO_ORIGINAL = $item->PRECO_PROMOCAO ?? null;

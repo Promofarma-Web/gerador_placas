@@ -88,15 +88,15 @@ class PlacasGeradasApiTest extends TestCase
 
     public function test_devolve_folhas_e_quantidades_como_na_notificacao(): void
     {
-        $gondola1 = Fabrica::resultado(['LOJA' => 102, 'COR_PLANO_FUNDO' => 'FFFFFF']);
-        $gondola2 = Fabrica::resultado(['LOJA' => 102, 'COR_PLANO_FUNDO' => 'FFFFFF', 'PRODUTO' => 1002]);
+        $gondola1 = Fabrica::resultado(['LOJA' => 102, 'COR_PLANO_FUNDO' => 'FFFFFF', 'IMPRESSAO_ETIQUETA_PLACA' => 635121]);
+        $gondola2 = Fabrica::resultado(['LOJA' => 102, 'COR_PLANO_FUNDO' => 'FFFFFF', 'PRODUTO' => 1002, 'IMPRESSAO_ETIQUETA_PLACA' => 635121, 'TOTAL_IMPRESSOES' => 2]);
         $dePor = Fabrica::resultado([
             'LOJA' => 102, 'PRODUTO' => 2001, 'ID_TEMPLATE' => 10,
             'PROCFIT_TIPO' => 'TABELAS_ENCARTES_TABLOIDE', 'COR_PLANO_FUNDO' => 'FFFF00',
         ]);
 
         $gondola = $this->requisicao(['TEMPLATE_ID' => 95, 'DOWNLOAD_REALIZADO' => 'S'], [$gondola1, $gondola2], ['print-gondola-1.pdf']);
-        $placa = $this->requisicao(['TEMPLATE_ID' => 10, 'ORIGEM_IMPRESSAO' => 'COMANDO', 'HORA_REQUISICAO' => '12:01:00'], [$dePor], ['print-placa-1.pdf']);
+        $placa = $this->requisicao(['TEMPLATE_ID' => 10, 'ORIGEM_IMPRESSAO' => 'COMANDO', 'HORA_REQUISICAO' => '12:01:00.0000000'], [$dePor], ['print-placa-1.pdf']);
 
         $resposta = $this->consultar('?de=2026-12-18')->assertOk();
 
@@ -112,6 +112,7 @@ class PlacasGeradasApiTest extends TestCase
             'origem' => 'PADRAO',
             'baixado' => true,
             'etiquetas' => 2,
+            'impressoes' => 3,
             'etiquetas_sem_detalhe' => 0,
             'folhas' => [[
                 'tipo_folha' => 'Folha Picotada Branca',
@@ -120,6 +121,14 @@ class PlacasGeradasApiTest extends TestCase
                 'tipo' => 'Alterações de Preço',
                 'procfit_tipo' => 'ETIQUETAS_GONDULA',
                 'etiquetas' => 2,
+                'impressoes' => 3,
+                'origens' => [[
+                    'lote_erp' => 635121,
+                    'registro_controle' => null,
+                    'registros' => [],
+                    'etiquetas' => 2,
+                    'impressoes' => 3,
+                ]],
             ]],
             'pdfs' => [[
                 'arquivo' => 'print-gondola-1.pdf',
@@ -129,6 +138,7 @@ class PlacasGeradasApiTest extends TestCase
         $resposta->assertJsonPath('registros.1.requisicao', $placa);
         $resposta->assertJsonPath('registros.1.formato', 'grande');
         $resposta->assertJsonPath('registros.1.origem', 'COMANDO');
+        $resposta->assertJsonPath('registros.1.hora', '12:01:00');
         $resposta->assertJsonPath('registros.1.baixado', false);
         $resposta->assertJsonPath('registros.1.folhas.0.tipo_folha', 'Folha Picotada Amarela');
         $resposta->assertJsonPath('registros.1.folhas.0.tipo', 'De/Por');
@@ -192,5 +202,60 @@ class PlacasGeradasApiTest extends TestCase
 
         $this->assertNull(RequestGeneratorImage::query()->value('DOWNLOAD_REALIZADO'));
         $this->assertSame(1, RequestGeneratorImage::query()->count());
+    }
+
+    public function test_folha_separa_as_origens_no_erp(): void
+    {
+        $ids = [
+            Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCOES_FLEXIVEIS', 'COR_PLANO_FUNDO' => 'FFFF00', 'IMPRESSAO_ETIQUETA_PLACA' => 10, 'REGISTRO_CONTROLE' => ' 4512 ']),
+            Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCOES_FLEXIVEIS', 'COR_PLANO_FUNDO' => 'FFFF00', 'IMPRESSAO_ETIQUETA_PLACA' => 10, 'REGISTRO_CONTROLE' => '4512', 'PRODUTO' => 2]),
+            Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCOES_FLEXIVEIS', 'COR_PLANO_FUNDO' => 'FFFF00', 'IMPRESSAO_ETIQUETA_PLACA' => 11, 'REGISTRO_CONTROLE' => '4600, 4601,abc,4600', 'PRODUTO' => 3]),
+        ];
+        $this->requisicao(['TEMPLATE_ID' => 10], $ids);
+
+        $origens = $this->consultar('?de=2026-12-18')->assertOk()->json('registros.0.folhas.0.origens');
+
+        $this->assertSame([
+            ['lote_erp' => 10, 'registro_controle' => '4512', 'registros' => [4512], 'etiquetas' => 2, 'impressoes' => 2],
+            ['lote_erp' => 11, 'registro_controle' => '4600, 4601,abc,4600', 'registros' => [4600, 4601], 'etiquetas' => 1, 'impressoes' => 1],
+        ], $origens);
+    }
+
+    public function test_detalhe_traz_os_produtos_de_cada_origem(): void
+    {
+        $ids = [
+            Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCLUBE', 'COR_PLANO_FUNDO' => 'F7ADAF', 'IMPRESSAO_ETIQUETA_PLACA' => 77, 'REGISTRO_CONTROLE' => '9001', 'PRODUTO' => 3002, 'TOTAL_IMPRESSOES' => 2]),
+            Fabrica::resultado(['PROCFIT_TIPO' => 'PROMOCLUBE', 'COR_PLANO_FUNDO' => 'F7ADAF', 'IMPRESSAO_ETIQUETA_PLACA' => 77, 'REGISTRO_CONTROLE' => '9001', 'PRODUTO' => 3001]),
+        ];
+        $requisicao = $this->requisicao(['TEMPLATE_ID' => 91], $ids, ['print-promoclube.pdf']);
+
+        $resposta = $this->consultar('/'.$requisicao)->assertOk();
+
+        $resposta->assertJsonPath('requisicao', $requisicao);
+        $resposta->assertJsonPath('folhas.0.tipo', 'PromoClube');
+        $resposta->assertJsonPath('folhas.0.origens.0.produtos', [
+            ['produto' => 3001, 'descricao' => 'PRODUTO TESTE', 'impressoes' => 1],
+            ['produto' => 3002, 'descricao' => 'PRODUTO TESTE', 'impressoes' => 2],
+        ]);
+        $resposta->assertJsonPath('pdfs.0.arquivo', 'print-promoclube.pdf');
+
+        // A listagem não traz produtos (fica leve); só o detalhe
+        $this->assertArrayNotHasKey('produtos', $this->consultar('?de=2026-12-18')->json('registros.0.folhas.0.origens.0'));
+    }
+
+    public function test_detalhe_inexistente_e_sem_token(): void
+    {
+        $this->consultar('/999')->assertStatus(404);
+        $this->consultar('/999', null)->assertStatus(401);
+        $this->consultar('/abc')->assertStatus(404);
+    }
+
+    public function test_registro_controle_em_texto_nao_vira_numero(): void
+    {
+        $this->requisicao([], [Fabrica::resultado(['REGISTRO_CONTROLE' => 'GONDOLA-XYZ'])]);
+
+        $this->consultar('?de=2026-12-18')
+            ->assertJsonPath('registros.0.folhas.0.origens.0.registro_controle', 'GONDOLA-XYZ')
+            ->assertJsonPath('registros.0.folhas.0.origens.0.registros', []);
     }
 }

@@ -3,6 +3,8 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CreateLog;
 use App\Http\Controllers\GenerateImage;
+use App\Http\Controllers\PriceHub\PlacasGeradas;
+use App\Http\Middleware\TokenPriceHub;
 use App\Http\Controllers\RecoverAllFamilias;
 use App\Http\Controllers\RecoverFamilias;
 use App\Http\Controllers\RecoverPdf;
@@ -33,3 +35,6 @@ Route::get('recoverPromotionTypes', RecoverPromotionTypes::class);
 Route::get('recoverTemplates', RecoverTemplates::class);
 Route::get('recoverTemplatesProducts', RecoverTemplatesProducts::class);
 Route::get('recoverTypePage', RecoverTypePage::class);
+
+// PriceHub: placas e etiquetas já geradas por loja e dia (só leitura, token próprio)
+Route::get('pricehub/placas-geradas', PlacasGeradas::class)->middleware(TokenPriceHub::class);

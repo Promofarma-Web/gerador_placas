@@ -194,6 +194,24 @@ class PlacasGeradasApiTest extends TestCase
         $this->consultar('?de=2026-12-20')->assertOk()->assertJsonPath('registros', []);
     }
 
+    public function test_loja_de_teste_fica_fora_da_listagem_e_do_detalhe(): void
+    {
+        config(['services.pricehub.lojas_ignoradas' => [1]]);
+        $id = Fabrica::resultado();
+        $daLoja1 = $this->requisicao(['LOJA' => 1], [$id]);
+        $this->requisicao(['LOJA' => 102], [$id]);
+
+        $this->consultar('?de=2026-12-18')
+            ->assertJsonCount(1, 'registros')
+            ->assertJsonPath('registros.0.loja', 102);
+        $this->consultar('?de=2026-12-18&loja[]=1')->assertOk()->assertJsonPath('registros', []);
+        $this->consultar('/'.$daLoja1)->assertStatus(404);
+
+        config(['services.pricehub.lojas_ignoradas' => []]);
+        $this->consultar('?de=2026-12-18')->assertJsonCount(2, 'registros');
+        $this->consultar('/'.$daLoja1)->assertOk();
+    }
+
     public function test_so_le_nao_marca_download(): void
     {
         $this->requisicao([], [Fabrica::resultado()], ['print-gondola-1.pdf']);

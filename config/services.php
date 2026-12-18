@@ -52,5 +52,10 @@ return [
     // Token Bearer que o PriceHub envia em /api/pricehub/*. Vazio = rota fechada (401).
     'pricehub' => [
         'api_token' => env('PRICEHUB_API_TOKEN'),
+        // Lojas que a API não mostra (ex.: loja 1, fechada, usada para teste). Lista separada por vírgula.
+        'lojas_ignoradas' => array_values(array_map('intval', array_filter(
+            array_map('trim', explode(',', (string) env('PRICEHUB_LOJAS_IGNORADAS', '1'))),
+            'ctype_digit',
+        ))),
     ],
 ];

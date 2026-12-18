@@ -49,6 +49,7 @@ final class PlacasGeradasQuery
             ->where('DATA_REQUISICAO', '>=', $de)
             ->where('DATA_REQUISICAO', '<=', $ate)
             ->when($lojas !== [], fn ($q) => $q->whereIn('LOJA', $lojas))
+            ->when(self::ignoradas() !== [], fn ($q) => $q->whereNotIn('LOJA', self::ignoradas()))
             ->lazyById(SqlServer::MAX_PARAMETROS_POR_BLOCO, 'REQUISICAO_GERADOR_PLACAS')
             ->collect();
 
@@ -61,9 +62,21 @@ final class PlacasGeradasQuery
         $requisicoes = RegistrosNotificacao::comRelacoes(RequestGeneratorImage::query())
             ->select(self::COLUNAS_REQUISICAO)
             ->where('REQUISICAO_GERADOR_PLACAS', $requisicao)
+            ->when(self::ignoradas() !== [], fn ($q) => $q->whereNotIn('LOJA', self::ignoradas()))
             ->get();
 
         return $this->montar($requisicoes, produtos: true)[0] ?? null;
+    }
+
+    /**
+     * Lojas que a API não mostra (config services.pricehub.lojas_ignoradas): a loja 1, fechada,
+     * recebe os testes de geração e não pode entrar nos números da rede.
+     *
+     * @return list<int>
+     */
+    private static function ignoradas(): array
+    {
+        return (array) config('services.pricehub.lojas_ignoradas', []);
     }
 
     /** @return list<array<string, mixed>> */

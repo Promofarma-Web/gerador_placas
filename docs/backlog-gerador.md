@@ -1,4 +1,4 @@
-# Backlog do gerador de placas — estado em 18/12/2026
+# Backlog do gerador de placas: estado em 18/12/2026 (fim da manhã)
 
 Este arquivo serve de handoff para retomar o trabalho em outra conta ou sessão. Para os detalhes, consulte:
 - o runbook da fila: `docs/runbook-gerador-fila.md`;
@@ -10,7 +10,7 @@ Regras da casa, que valem para qualquer sessão:
 - **Nenhum SQL é executado por agente.** Todo SQL vai como script para o Lucas rodar no SSMS, junto com as consultas de validação.
 - **Nada é apagado sem autorização.**
 - **O `.env` é editado à mão pelo Lucas.**
-- **Nenhuma notificação vai para loja** fora do fluxo normal do timer.
+- **Nenhuma notificação vai para loja** fora do fluxo normal do timer. A exceção é a **loja 1**, fechada, que é a loja de teste (seção 4.4).
 
 ---
 
@@ -18,92 +18,109 @@ Regras da casa, que valem para qualquer sessão:
 
 | Item | Estado |
 |---|---|
-| Servidor `srv-ubuntu` (`/var/docker/nginx/apps/gerador_placas`) | `main` em **`0be3b10`**, subido em 18/12 por volta das 10:00. Contém a #46 (fila, ainda desligada) e a #47 (API do PriceHub) |
-| Volta para o código anterior | `git -C /var/docker/nginx/apps/gerador_placas checkout 39a471a`, só se o journal de uma execução mostrar erro. Para voltar ao código novo: `git ... switch main` |
-| Timer `gerador-placas-recover.timer` | Roda às 07:00, 08:45, 12:00, 15:00, 18:00 e 22:00, com a trava `flock` no script (desde 17/12). Disparar à mão **só** com `sudo systemctl start gerador-placas-recover.service` |
-| Fila nova (#46) | No código, mas **desligada**: `modo=sombra` e `notificar_lojas=false` (conferido com `config:show gerador` em 18/12). Os scripts SQL e os containers ainda não subiram |
-| API do PriceHub (#47) | **No ar.** `GET http://gerador-placas.promofarma.int/api/pricehub/placas-geradas`, com `PRICEHUB_API_TOKEN` nos dois `.env`. Testada em 18/12: 401 sem token e JSON real da loja 102 com token. O http publica a porta **8383** no servidor |
-| PR #48 (origem no ERP por folha, `registros[]`, rota de detalhe, hora `HH:MM:SS`, origem corrigida) | **Aberta, sem merge.** 228 testes passando |
-| Sessão do Pricehub | Recebeu o contrato e as correções: `COMANDO` = timer, `PADRAO` = manual; hora com fração até a #48 subir. Está montando a tela com a coluna "Origem no ERP" por folha |
+| Servidor `srv-ubuntu` (`/var/docker/nginx/apps/gerador_placas`) | `main` em **`6a43b4b`**, subido em 18/12 por volta das 10:45. Contém a #46 (fila, ainda desligada), a #47 (API do PriceHub) e a #48 (origem no ERP por folha, rota de detalhe e hora `HH:MM:SS`) |
+| Volta para o código anterior | `git -C /var/docker/nginx/apps/gerador_placas checkout 0be3b10` (sem a #48) ou `39a471a` (sem a #46/#47), **só com o timer `inactive`** e só se o journal mostrar erro. Para voltar ao código novo: `git ... switch main` |
+| Ambiente | `.env` do servidor com **`APP_ENV=production`** e **`APP_DEBUG=false`** desde 18/12 por volta das 11:00. O backup está em `.env.bak-20261218`. A config não está em cache (não existe `bootstrap/cache/config.php`), então mudança no `.env` vale na hora |
+| Timer `gerador-placas-recover.timer` | Roda às **07:15, 07:30**, 08:45, 12:00, 15:00, 18:00 e 22:00. Até 18/12 a primeira execução era às 07:00. Backups: `.timer.bak-20261218` (original) e `.timer.bak-20261218-0715` (sem as 07:30). O script `/usr/local/bin/recuperar-produtos.sh` tem trava `flock` e chama só `products:recover --loja=N --agrupar --paralelo=1`, das lojas 1 a 110. Para disparar à mão, use **só** `sudo systemctl start gerador-placas-recover.service` |
+| Fila nova (#46) | No código, mas **desligada**: `modo=sombra` e `notificar_lojas=false`. Os scripts SQL e os containers ainda não subiram |
+| API do PriceHub (#47 + #48) | **No ar** em `http://gerador-placas.promofarma.int/api/pricehub/placas-geradas` e `/{requisicao}`. Validada em 18/12: 401 sem token, 404 para requisição inexistente, listagem e detalhe com dados reais |
+| Sessão do Pricehub | Tem o contrato, foi avisada de que a #48 está no ar e ajustou a tela na branch `feat/impressao-lojas`, ainda não em produção, atrás da chave `IMPRESSAO_LOJAS_ATIVO`. Na gôndola, a tela ignora o número de `registros` que é igual ao lote. Foi avisada de que, nas promoções, `registros` tem de 9 a 12 números e que precisa ligar **todos** |
 
-### Conferências de 18/12 (antes da 1ª execução com o código novo)
-
-- **08:45 (timer, `COMANDO`):** 87 lojas, 172 PDFs, 2.853 etiquetas. Volume normal.
-- **Repetidas hoje:** só geração manual (`PADRAO`).
-  - Loja 87: 20 etiquetas, até 3 vezes, entre 01:08 e 01:56.
-  - Loja 29: 1 etiqueta.
-  - Loja 40: 1 etiqueta.
-  - O timer não repetiu nenhuma.
-- **Pendentes da `_CONTROLE` sem PDF:** nenhuma.
-- O Lucas adiantou a execução das 12:00 via `systemctl start`. **O journal dessa execução ainda não foi conferido.**
+### Validação do código novo em 18/12
+- **10:27 (manual, sem volume):** percorreu as 110 lojas em 1 min 22 s, sem erro.
+- **11:39 (loja 1, com volume, em `production`):**
+  - Foram copiadas 4 linhas vigentes da `ETIQUETA_PLACAS_RESULTADO` para a `_CONTROLE`, com `LOJA = 1` e `CRIADO_EM = agora`.
+  - Depois, `products:recover --loja=1 --todos` gerou 4 PDFs: gôndola 94, PromoClube 88, 2ª unidade 89 e De/Por 90.
+  - A notificação saiu com as 4 cores certas, e a API trouxe origem, folhas e lotes certos.
+  - **Não foram testados** Leve X Pague Y e Leve e Pague, porque nenhuma promoção desses tipos estava vigente.
+  - As linhas de teste somem sozinhas no passo 4 do job do dia seguinte.
+  - A requisição 12848 (gôndola) ficou com `baixado = true` porque foi aberta pelo download.
 
 ---
 
 ## 2. Próximos passos, em ordem
 
-1. **Validar o código novo no timer.** Use a primeira execução com volume, a das 12:00 ou a das 15:00 (roteiro na seção 4.1).
-2. **Encadear o job do gerador no fim da "Precificação Processamento".** Está em decisão (seção 3).
-3. **Timer das 07:00 para 07:15.** É ganho imediato para 01/01: a primeira leva do dia sai às 07:15 em vez de 08:45. Pedir a saída de `sudo systemctl cat gerador-placas-recover.timer` e entregar a alteração com o comando de volta. Com o encadeamento (passo 2), o ganho é ainda maior.
-4. **Resolver a #48.** Revisar, fazer o merge e dar `git pull` com o timer `inactive`. Depois, avisar a sessão do Pricehub de que a origem está no ar.
-5. **01/01/2027 (etiquetas novas em todas as lojas, mesmos preços, volume muito alto):**
+1. **19/12, a partir das 07:35:** conferir as execuções das 07:15 e 07:30 (roteiro na seção 4.1). Ver também se a das 12:00 e a das 15:00 de 18/12 terminaram sem `ERRO`.
+2. **01/01/2027 (etiquetas novas em todas as lojas, mesmos preços, volume muito alto):**
    - **Pergunta aberta:** como essas etiquetas entram no sistema? Pelo job normal, com encarte de `VALIDADE_DE` 01/01, ou por carga em massa? Dá para gerar em 31/12 à noite?
    - Quando houver a resposta, montar a consulta (em CTE) que estima as etiquetas por loja e o tempo do timer. A referência é 2 min para ~80 lojas com 1 a 15 imagens cada.
    - Em 01/01 fica **só o timer**. A fila em sombra pode ser parada em 31/12 se o servidor estiver apertado.
-6. **Fase sombra** (runbook §2, depois de 1 ou 2 dias estáveis com o código novo): rodar os scripts 010 → 011 → 020 → 030 com `@MODO='SOMBRA'`, subir os containers da fila e fazer a comparação 090 toda manhã até 30/12.
-7. **Virada para a fila:** segunda semana de janeiro (seção 5).
-8. **Medir carga** depois do deploy:
+3. **Fase sombra** (runbook §2, depois de 1 ou 2 dias estáveis com o código novo): rodar os scripts 010 → 011 → 020 → 030 com `@MODO='SOMBRA'`, subir os containers da fila e fazer a comparação 090 toda manhã até 30/12.
+4. **Virada para a fila:** segunda semana de janeiro (seção 5).
+5. **Medir carga** (o gate que ficou `NÃO MEDIDO` no `/qualidade`):
    ```bash
    docker run --rm --network host williamyeh/hey -z 30s -c 10 http://localhost:8383/visualizar/inexistente.pdf
    ```
-   Mais um teste com o token em `/api/pricehub/placas-geradas`. Esse é o gate que ficou `NÃO MEDIDO` no `/qualidade`.
+   Fazer mais um teste com o token em `/api/pricehub/placas-geradas`. O `docs/qualidade/relatorio.md` ainda mostra a porta 8080, mas a certa é a **8383**.
+
+### Feito em 18/12
+- ~~Validar o código novo no timer~~: validado na loja 1 (seção 1).
+- ~~Encadear o gerador na "Precificação Processamento"~~: **descartado** (seção 3).
+- ~~Timer das 07:00 para 07:15~~: feito, com reforço às 07:30.
+- ~~Resolver a #48~~: revisada, testada (228 testes), mesclada (`6a43b4b`), no servidor e com o Pricehub avisado.
+- ~~D2 (script 122 do PriceHub)~~: respondida (seção 5).
+- `APP_DEBUG=false` e `APP_ENV=production` no servidor.
 
 ### Pendências menores
 - Perguntar ao Viktor quem gerou PDFs à mão para a loja 87 entre 01:08 e 01:56 de 18/12 (20 etiquetas, até 3 vezes) e as reimpressões de 16/12.
 - `storage/app/cache-imagens` cresce sem limpeza até o scheduler da fila subir. Conferir uma vez por dia com `du -sh .../storage/app/cache-imagens`.
 - Levar ao Marcos os pontos de estoque do CD.
-- Avisar o time de pricing: as etapas 1 a 6 da "Precificação Processamento" estão com "Ao falhar → ir para a próxima", então o preço é aplicado mesmo que uma etapa anterior falhe.
+- Avisar o time de pricing: as etapas 1 a 6 da "Precificação Processamento" estão com "Ao falhar → ir para a próxima" (`on_fail_action = 3`). Só a 7 sai com falha. Então o preço é aplicado mesmo que uma etapa anterior falhe.
+- Na virada, pedir ao PriceHub o rótulo de `FILA` em `promocoes_vitrine.ROTULO_ORIGEM_PLACA`. Sem ele, a Vitrine mostra "Outra".
 - Problemas antigos, cada um para uma PR própria:
   - a API legada (`routes/api.php`) não tem autenticação, porque o `TokenAuth` está órfão;
   - o login reescreve o `.env`;
-  - limpar nomes em inglês e `Generetor`.
-- Aguardando o "pode" do Lucas: remover a rede `gerador_placas_default` e os arquivos de teste em `/tmp` do container http.
+  - limpar nomes em inglês e `Generetor`;
+  - API do PriceHub: `impressoes` do registro não conta as `etiquetas_sem_detalhe`, e um id gigante no detalhe dá 500 em vez de 404.
+- Aguardando o "pode" do Lucas: remover a rede `gerador_placas_default`, os arquivos de teste em `/tmp` do container http e as cópias temporárias da sessão em `/tmp/claude-1000/.../scratchpad/` (`pr48-*`, `backlog-*`, este último um `git worktree`).
 
 ---
 
-## 3. Encadear o gerador na "Precificação Processamento" (em decisão)
+## 3. Encadear o gerador na "Precificação Processamento": DESCARTADO (18/12)
 
-**O que se sabe:**
-- A **"PROMOFARMA - PRICING - Precificação Processamento"** roda todo dia às 01:00, tem 7 etapas e a última é "4.0 Aplica Preço da Precificação". Leva de 22 min a 1h40 (em 18/12, 1h40, terminando às 02:41).
-- O "Processamento Madrugada" está **desabilitado e morto**, segundo o Lucas. Também estão desabilitados: Processa Precificação Manual, Auto Precificação Margem e Tier, Atualização Semanal e Proffer Formulários.
-- Ficam habilitados: Cancelamento Promoções ERP (15 min), Gravar PromoClube (madrugada), Replicação PromoClube (15 min) e Replicação Contratos Marketing (15 min). Ainda falta confirmar Promoções Retorna Preço, Replica Encarte/Flexíveis e Replicação ERP (lotes pendentes).
+A ideia era acrescentar uma etapa 8 na "PROMOFARMA - PRICING - Precificação Processamento" (01:00, 7 etapas,
+termina entre 01:22 e 02:41) para disparar o job do gerador de madrugada. **Não vamos fazer isso.** As agendas do
+`msdb`, conferidas em 18/12, mostram dois jobs que rodam **depois** da precificação:
 
-**A proposta:**
-- Acrescentar a **etapa 8** `EXEC msdb.dbo.sp_start_job @job_name = 'PROMOFARMA - TI - GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS'` e mudar a etapa 7 para "No êxito → próxima".
-- O job do gerador roda às ~01:40, o passo 4 grava a `_CONTROLE` com data de hoje, e o **timer das 07:00 já notifica** (hoje a primeira leva só sai às 08:45). Funciona com o timer antigo.
+| Job | Quando roda | Problema se a placa nascer às ~02:00 |
+|---|---|---|
+| `PRICING - Cancelamento Promocoes ERP (15 min)` | a cada 15 min, das **01:05 às 03:20** e das **04:35 às 23:50** | Uma promoção cancelada depois da placa sai impressa |
+| `PROMOFARMA - CRM - OPTIN PROMO CLUBE - CORRIGE PREÇOS CLUBE` | das **06:00 às 07:00** | A folha rosa sai com o preço do Clube antes da correção |
 
-**Falta, antes do script:**
-1. O Lucas rodar `database/sql/092_jobs_da_madrugada.sql`, que lista os jobs executados entre 01:00 e 07:00 nos últimos 7 dias. Objetivo: confirmar que nenhum job altera **preço de venda** depois da precificação.
-2. Ver se o **Cancelamento de Promoções** cancela de madrugada. Se cancelar depois das ~02:00, a placa da promoção já teria sido criada e a loja imprimiria uma placa cancelada.
-3. Ver o horário do **Gravar PromoClube**. Se for depois da precificação, a folha rosa continua saindo às 08:45, o que não piora nada.
-4. Avisar o dono do job de pricing. A etapa nova só dispara o job do gerador.
+Os jobs abaixo rodam antes da 01:00 ou em horários que não atrapalham:
+- Gravar PromoClube (00:10);
+- Retorna Preço e Replica Encarte (00:30);
+- Replicação ERP (22:00);
+- replicações das 06:00 em diante, que entram no job das 07:00.
 
-O script entregue precisa ter: a consulta "antes" (etapas e ações da 7), a alteração, a consulta "depois" e o script de volta (remover a etapa 8 e devolver a etapa 7 para "Sair com êxito"). Os passos são achados pelo nome, nunca pelo número.
+Outros jobs da madrugada não foram abertos (por exemplo "SUPPLY - 99 - Procfit - Processamentos" e
+"DEV - PROCESSAMENTO DIARIO").
 
-**Na virada da fila,** o encadeamento continua valendo como gatilho extra. A fila (gôndola vigente + D1) é o que protege contra uma troca de preço que aconteça depois da etiqueta já criada.
+**O que ficou no lugar:** o timer às 07:15 e às 07:30. A primeira rodada do job do gerador (07:00) terminou até
+07:11 em 7 de 9 dias (05/12 a 18/12) e passou disso em dois: 07:16:47 e 07:21:59. As 07:15 pegam a leva na maioria
+dos dias, e as 07:30 pegam o atraso. Não há placa repetida, porque o gerador ignora os IDs já gerados e a `flock`
+impede execuções sobrepostas.
+
+**Na virada da fila**, a mesma lógica vale para a hora de liberação da `MANHA`: ela deve sair depois que o job das
+07:00 termina.
 
 ---
 
 ## 4. Como validar
 
-### 4.1 Execução do timer com o código novo (a cada deploy)
+### 4.1 Execuções do timer (a cada mudança de código ou de horário)
 ```bash
 systemctl is-active gerador-placas-recover.service
-sudo journalctl -u gerador-placas-recover.service --since "-15 min" --no-pager -o short-iso | tail -40
 ```
+```bash
+sudo journalctl -u gerador-placas-recover.service --since "AAAA-MM-DD HH:MM:SS" --no-pager -o short-iso | grep -vE "Nenhum produto encontrado|: 0 imagens|Fase [12]|Gerando PDFs das lojas|Enviando notificações|=====|Iniciando recuperação|executada com sucesso"
+```
+- O `--since` precisa de data completa. `today 11:50` não funciona.
 - **Só rode depois que a execução terminar** (`inactive`).
-- ✅ O esperado é terminar em `Deactivated successfully`, sem `ERROR`, `Exception` ou `failed`. Na referência de 17/12, 08:45 levou 2 min 3 s para ~80 lojas, sem falhas.
-- Abra uma notificação de loja gerada depois do deploy. As cores, os tipos e o link de download devem estar como sempre.
-- **Se der erro:** rode o `checkout 39a471a` e mande o journal.
+- ✅ O esperado é `Starting`, as lojas com imagens e PDFs, e `Succeeded`/`Finished`, sem `ERRO na recuperação da loja N`. Para comparar: em 17/12, a de 08:45 levou 2 min 3 s para ~80 lojas, e em 18/12 levou 3 min 12 s para 87 lojas e 172 PDFs.
+- **Manhã (07:15 e 07:30):** o esperado são dois `Starting`, com a maioria das lojas na das 07:15. "Já existe uma recuperação em andamento" às 07:30 não é problema.
+- Abra uma notificação de loja gerada depois da mudança. As cores, os tipos e o link de download devem estar como sempre.
+- **Se der erro:** rode o `checkout` da versão anterior (seção 1) e mande o journal.
 - **Nunca faça `git pull` com o serviço `active`.**
 
 ### 4.2 Consultas de conferência no SSMS (em CTE)
@@ -115,11 +132,32 @@ Estão em `database/sql/091_conferencia_geracao_do_dia.sql`, em três blocos:
 ### 4.3 API do PriceHub
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" "http://localhost:8383/api/pricehub/placas-geradas?de=$(date +%F)"
+```
+```bash
 T=$(grep '^PRICEHUB_API_TOKEN=' /var/docker/nginx/apps/gerador_placas/.env | cut -d= -f2- | tr -d '"\r'); curl -s -H "Authorization: Bearer $T" -H "Accept: application/json" "http://localhost:8383/api/pricehub/placas-geradas?de=$(date +%F)&loja[]=102" | head -c 1500
 ```
+```bash
+T=$(grep '^PRICEHUB_API_TOKEN=' /var/docker/nginx/apps/gerador_placas/.env | cut -d= -f2- | tr -d '"\r'); curl -s -H "Authorization: Bearer $T" -H "Accept: application/json" "http://localhost:8383/api/pricehub/placas-geradas/NNN" | head -c 1500
+```
 - ✅ O primeiro comando deve devolver `401`.
-- ✅ O segundo deve devolver o JSON com `registros` batendo com a notificação da loja.
-- Depois da #48, cada folha também traz `origens[]`, e a `hora` vem como `HH:MM:SS`.
+- ✅ O segundo deve devolver `registros` com `hora` em `HH:MM:SS`, `impressoes` e `folhas[].origens[]`.
+- ✅ O terceiro (troque `NNN` por uma `requisicao` real) deve trazer `produtos[]` em cada origem. Uma requisição inexistente dá `404`.
+- ✅ Um erro (por exemplo `/abc`) devolve só `{"message": ...}`, **sem trace**. Se aparecer `exception`/`trace`, o `APP_DEBUG` voltou para `true`.
+
+### 4.4 Teste ponta a ponta na loja 1 (fechada)
+Serve quando é preciso validar a geração com volume e o timer não tem pendências. A notificação aparece em
+`notificacao.promofarma.int/recipient/1`.
+1. **SSMS:** copiar uma linha vigente por tipo × formato da `ETIQUETA_PLACAS_RESULTADO` para a `_CONTROLE`, com
+   `LOJA = 1` e `CRIADO_EM = GETDATE()`. Usar `INSERT ... SELECT` com a lista de colunas montada por `sys.columns`
+   (sem a identity `ID_CONTROLE`), dentro de uma transação, com conferência antes do `COMMIT`. O `ID` original é
+   mantido, então a notificação e a API acham a folha certa. Só a `_CONTROLE` é alterada, e o passo 4 do job apaga
+   as linhas no dia seguinte.
+2. **Servidor:**
+   ```bash
+   sudo flock -n /var/lock/recuperar-produtos.lock docker exec gerador_placas_php php artisan products:recover --loja=1 --agrupar --paralelo=1 --todos
+   ```
+   O timer não gera essas linhas, porque os IDs já constam como gerados em outras lojas. Só o `--todos` gera.
+3. Conferir a notificação e a API (`loja[]=1`). Abrir os PDFs pelo link `/visualizar`, que não marca download.
 
 ---
 
@@ -129,11 +167,11 @@ Roteiro completo: runbook §3 (virada), §4 (volta atrás) e §6 (validação da
 
 ### Decisões que precisam estar fechadas antes (runbook §7)
 - **D1 (Lucas + Marcos):** incluir o preço na condição de existência do passo 1 (`040`). Sem D1, o job fica das 07:00 às 23:59 (`@COM_D1 = 0`, vigia `07:00`).
-- **D2 (PriceHub):** a script 122 filtra por `ORIGEM_IMPRESSAO`? O valor novo é `FILA`.
+- ~~**D2 (PriceHub)**~~: **respondida em 18/12.** A script 122 (`api/scripts/migracoes/122_impressao_intranet.sql`) não filtra por `ORIGEM_IMPRESSAO`, só por `DATA_REQUISICAO` (10 dias), `PROCFIT_TIPO` e `DOWNLOAD_REALIZADO = 'S'`. `FILA` entra nas contagens sem mudança. Falta só o rótulo de `FILA` na Vitrine (pendências menores).
 - **D3:** a janela de retenção começa às 22:00.
 - **`@CORTE`:** usar o fim ou o início da última execução do timer.
 - **Lojas 24 h:** lista e horário de liberação.
-- **Encadeamento** na precificação (seção 3).
+- **Hora da `MANHA`:** a liberação deve sair depois que o job das 07:00 termina (seção 3).
 
 ### Riscos
 
@@ -148,6 +186,7 @@ Roteiro completo: runbook §3 (virada), §4 (volta atrás) e §6 (validação da
 | Containers novos (scheduler/worker) | Entram no compose de `/var/docker/nginx`, não no do repositório |
 | Disco | `cache-imagens` e `sombra_dir` crescem. O `gerador:limpar-cache` roda às 03:00 pelo scheduler |
 | RCSI desligado no `promofarma_api` | Transações do `LiberarLoja` precisam ser curtas, então não fazer `ALTER DATABASE` |
+| Rollback de migration | Com `APP_ENV=production` (desde 18/12), o `down()` das migrations da fila é bloqueado. A volta atrás é sempre o `099` |
 
 ### Volta atrás
 - O roteiro está no runbook §4: `099_volta_atras.sql`, religar o timer e o `.env` em sombra.

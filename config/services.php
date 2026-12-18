@@ -48,4 +48,9 @@ return [
     'pdf_viewer' => [
         'frame_ancestors' => env('PDF_FRAME_ANCESTORS', 'http://pricehub.promofarma.int'),
     ],
+
+    // Token Bearer que o PriceHub envia em /api/pricehub/*. Vazio = rota fechada (401).
+    'pricehub' => [
+        'api_token' => env('PRICEHUB_API_TOKEN'),
+    ],
 ];

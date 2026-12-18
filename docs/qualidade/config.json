@@ -1,11 +1,36 @@
 {
   "modo": "observacao",
   "modulos": [
-    {"nome": "gerador", "path": "app/Gerador", "stack": "php"},
-    {"nome": "jobs", "path": "app/Jobs", "stack": "php"},
-    {"nome": "listeners", "path": "app/Listeners", "stack": "php"},
-    {"nome": "events", "path": "app/Events", "stack": "php"},
-    {"nome": "http", "path": "app/Http", "stack": "php"}
+    {
+      "nome": "gerador",
+      "path": "app/Gerador",
+      "stack": "php"
+    },
+    {
+      "nome": "jobs",
+      "path": "app/Jobs",
+      "stack": "php"
+    },
+    {
+      "nome": "listeners",
+      "path": "app/Listeners",
+      "stack": "php"
+    },
+    {
+      "nome": "events",
+      "path": "app/Events",
+      "stack": "php"
+    },
+    {
+      "nome": "http",
+      "path": "app/Http",
+      "stack": "php"
+    },
+    {
+      "nome": "pricehub",
+      "path": "app/PriceHub",
+      "stack": "php"
+    }
   ],
   "cobertura_alvo": 85,
   "complexidade_teto": 15,
@@ -13,7 +38,13 @@
     "gerador !-> listeners",
     "gerador !-> events",
     "jobs !-> listeners",
-    "gerador !-> http"
+    "gerador !-> http",
+    "pricehub !-> http"
   ],
-  "carga": {"base_url": "http://localhost:8080", "rotas": ["/visualizar/inexistente.pdf"]}
+  "carga": {
+    "base_url": "http://localhost:8080",
+    "rotas": [
+      "/visualizar/inexistente.pdf"
+    ]
+  }
 }

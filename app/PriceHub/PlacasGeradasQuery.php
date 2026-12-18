@@ -84,10 +84,11 @@ final class PlacasGeradasQuery
                 return [
                     'requisicao' => (int) $r->REQUISICAO_GERADOR_PLACAS,
                     'data' => substr((string) $r->DATA_REQUISICAO, 0, 10),
-                    'hora' => $r->HORA_REQUISICAO,
+                    'hora' => self::hora($r->HORA_REQUISICAO),
                     'loja' => (int) $r->LOJA,
                     'formato' => Type::doTemplate($r->TEMPLATE_ID === null ? null : (int) $r->TEMPLATE_ID)->chave(),
                     'template' => $r->TEMPLATE_ID === null ? null : (int) $r->TEMPLATE_ID,
+                    // COMANDO = timer (products:recover); PADRAO = gerado pela API (geração manual); FILA = fila nova.
                     // Requisições anteriores à coluna ORIGEM_IMPRESSAO ficam nulas e vieram da geração padrão
                     'origem' => $r->ORIGEM_IMPRESSAO ?: PrintOrigin::PADRAO->value,
                     'baixado' => $r->DOWNLOAD_REALIZADO === 'S',
@@ -158,6 +159,12 @@ final class PlacasGeradasQuery
             ->sortBy([['lote_erp', 'asc'], ['registro_controle', 'asc']])
             ->values()
             ->all();
+    }
+
+    /** HORA_REQUISICAO é time no SQL Server e chega como "08:48:00.0000000": devolve HH:MM:SS */
+    private static function hora(mixed $hora): ?string
+    {
+        return $hora === null ? null : substr((string) $hora, 0, 8);
     }
 
     private static function lote(object $linha): ?int

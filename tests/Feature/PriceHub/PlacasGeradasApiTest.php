@@ -96,7 +96,7 @@ class PlacasGeradasApiTest extends TestCase
         ]);
 
         $gondola = $this->requisicao(['TEMPLATE_ID' => 95, 'DOWNLOAD_REALIZADO' => 'S'], [$gondola1, $gondola2], ['print-gondola-1.pdf']);
-        $placa = $this->requisicao(['TEMPLATE_ID' => 10, 'ORIGEM_IMPRESSAO' => 'COMANDO', 'HORA_REQUISICAO' => '12:01:00'], [$dePor], ['print-placa-1.pdf']);
+        $placa = $this->requisicao(['TEMPLATE_ID' => 10, 'ORIGEM_IMPRESSAO' => 'COMANDO', 'HORA_REQUISICAO' => '12:01:00.0000000'], [$dePor], ['print-placa-1.pdf']);
 
         $resposta = $this->consultar('?de=2026-12-18')->assertOk();
 
@@ -138,6 +138,7 @@ class PlacasGeradasApiTest extends TestCase
         $resposta->assertJsonPath('registros.1.requisicao', $placa);
         $resposta->assertJsonPath('registros.1.formato', 'grande');
         $resposta->assertJsonPath('registros.1.origem', 'COMANDO');
+        $resposta->assertJsonPath('registros.1.hora', '12:01:00');
         $resposta->assertJsonPath('registros.1.baixado', false);
         $resposta->assertJsonPath('registros.1.folhas.0.tipo_folha', 'Folha Picotada Amarela');
         $resposta->assertJsonPath('registros.1.folhas.0.tipo', 'De/Por');

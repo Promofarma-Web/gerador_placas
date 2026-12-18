@@ -51,7 +51,7 @@ O token é um segredo compartilhado. O gerador lê de `PRICEHUB_API_TOKEN` e o P
       "loja": 102,
       "formato": "unica",
       "template": 95,
-      "origem": "PADRAO",
+      "origem": "COMANDO",
       "baixado": true,
       "etiquetas": 14,
       "etiquetas_sem_detalhe": 0,
@@ -72,7 +72,7 @@ O token é um segredo compartilhado. O gerador lê de `PRICEHUB_API_TOKEN` e o P
       "loja": 102,
       "formato": "grande",
       "template": 10,
-      "origem": "PADRAO",
+      "origem": "COMANDO",
       "baixado": false,
       "etiquetas": 3,
       "etiquetas_sem_detalhe": 0,
@@ -102,10 +102,10 @@ Cada registro é **um PDF gerado**, a mesma unidade de uma linha da notificaçã
 | Campo | Significado |
 |---|---|
 | `requisicao` | Id de `REQUISICOES_GERADOR_PLACAS` |
-| `data`, `hora` | Quando o PDF foi gerado (`DATA_REQUISICAO`, `HORA_REQUISICAO`) |
+| `data`, `hora` | Quando o PDF foi gerado (`DATA_REQUISICAO`, `HORA_REQUISICAO`), hora em `HH:MM:SS` |
 | `loja` | Código da loja (o mesmo de `LOJAS.LOJA` no ERP; a regional sai daí, no PriceHub) |
 | `formato` | Layout pelo template: `reduzida` (91–93), `unica` (94–95) ou `grande` (os demais, placas) |
-| `origem` | `PADRAO` = geração normal (timer); `COMANDO` = reimpressão manual; `FILA` = geração pela fila nova |
+| `origem` | `COMANDO` = geração automática do timer (`products:recover`), que é a maioria; `PADRAO` = gerado pela API de geração (manual, fora do timer); `FILA` = geração pela fila nova (ainda desligada) |
 | `baixado` | `true` se a loja clicou em "Clique aqui para o Download" (`DOWNLOAD_REALIZADO = 'S'`) |
 | `etiquetas` | Quantos produtos (etiquetas ou placas distintas) entraram no PDF |
 | `impressoes` | Quantas cópias saem na impressão: soma de `TOTAL_IMPRESSOES`, que é o `quantity` enviado ao gerador; nulo ou 0 conta 1 |
@@ -145,7 +145,7 @@ A loja recebe a notificação "Precificação - Loja N" com o título "Registros
 Sugestões para a tela do PriceHub:
 - pintar a linha com `cor`;
 - separar `baixado = false` como pendência da loja;
-- destacar `origem = COMANDO`, que é reimpressão e pode indicar duplicidade.
+- destacar `origem = PADRAO`, que é geração manual fora do timer e pode indicar reimpressão ou duplicidade.
 
 ## PDF inteiro, não por registro
 

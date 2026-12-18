@@ -1,0 +1,90 @@
+/* =============================================================================
+   091_conferencia_geracao_do_dia.sql — conferência da geração de hoje (só leitura)
+   Rodar no SSMS. Três blocos independentes; rodar depois que o timer terminar.
+   ========================================================================== */
+
+/* 1) Resumo por hora x origem: lojas, PDFs, etiquetas
+      COMANDO = timer (products:recover); PADRAO = geração manual pela API; FILA = fila nova */
+DECLARE @hoje date = CAST(GETDATE() AS date);
+
+WITH req AS (
+    SELECT R.REQUISICAO_GERADOR_PLACAS, R.LOJA, R.HORA_REQUISICAO, R.ORIGEM_IMPRESSAO
+    FROM promofarma_api.dbo.REQUISICOES_GERADOR_PLACAS AS R
+    WHERE R.DATA_REQUISICAO = @hoje
+),
+prod AS (
+    SELECT P.REQUISICAO_GERADOR_PLACAS, COUNT(*) AS ETIQUETAS
+    FROM promofarma_api.dbo.REQUISICOES_GERADOR_PLACAS_PRODUTOS AS P
+    JOIN req AS r ON r.REQUISICAO_GERADOR_PLACAS = P.REQUISICAO_GERADOR_PLACAS
+    GROUP BY P.REQUISICAO_GERADOR_PLACAS
+)
+SELECT DATEPART(HOUR, r.HORA_REQUISICAO)    AS HORA,
+       ISNULL(r.ORIGEM_IMPRESSAO, 'PADRAO') AS ORIGEM,
+       COUNT(DISTINCT r.LOJA)               AS LOJAS,
+       COUNT(*)                             AS PDFS,
+       SUM(ISNULL(p.ETIQUETAS, 0))          AS ETIQUETAS
+FROM req AS r
+LEFT JOIN prod AS p ON p.REQUISICAO_GERADOR_PLACAS = r.REQUISICAO_GERADOR_PLACAS
+GROUP BY DATEPART(HOUR, r.HORA_REQUISICAO), ISNULL(r.ORIGEM_IMPRESSAO, 'PADRAO')
+ORDER BY HORA, ORIGEM;
+GO
+
+/* 2) Mesma etiqueta (ETIQUETA_PLACAS_RESULTADO_ID) em mais de um PDF hoje.
+      Esperado: nenhuma linha com COMANDO (PADRAO = alguém regerou à mão). */
+DECLARE @hoje date = CAST(GETDATE() AS date);
+
+WITH req AS (
+    SELECT R.REQUISICAO_GERADOR_PLACAS, R.LOJA, R.HORA_REQUISICAO, R.ORIGEM_IMPRESSAO
+    FROM promofarma_api.dbo.REQUISICOES_GERADOR_PLACAS AS R
+    WHERE R.DATA_REQUISICAO = @hoje
+),
+itens AS (
+    SELECT r.LOJA, P.ETIQUETA_PLACAS_RESULTADO_ID, P.REQUISICAO_GERADOR_PLACAS, r.HORA_REQUISICAO, r.ORIGEM_IMPRESSAO
+    FROM promofarma_api.dbo.REQUISICOES_GERADOR_PLACAS_PRODUTOS AS P
+    JOIN req AS r ON r.REQUISICAO_GERADOR_PLACAS = P.REQUISICAO_GERADOR_PLACAS
+),
+repetidas AS (
+    SELECT ETIQUETA_PLACAS_RESULTADO_ID, LOJA,
+           COUNT(DISTINCT REQUISICAO_GERADOR_PLACAS) AS VEZES,
+           MIN(HORA_REQUISICAO) AS PRIMEIRA, MAX(HORA_REQUISICAO) AS ULTIMA,
+           MIN(ISNULL(ORIGEM_IMPRESSAO, 'PADRAO')) AS ORIGEM_MIN,
+           MAX(ISNULL(ORIGEM_IMPRESSAO, 'PADRAO')) AS ORIGEM_MAX
+    FROM itens
+    GROUP BY ETIQUETA_PLACAS_RESULTADO_ID, LOJA
+    HAVING COUNT(DISTINCT REQUISICAO_GERADOR_PLACAS) > 1
+)
+SELECT LOJA, COUNT(*) AS ETIQUETAS_REPETIDAS, MAX(VEZES) AS MAX_VEZES,
+       MIN(PRIMEIRA) AS PRIMEIRA, MAX(ULTIMA) AS ULTIMA, MIN(ORIGEM_MIN) AS ORIGEM_MIN, MAX(ORIGEM_MAX) AS ORIGEM_MAX
+FROM repetidas
+GROUP BY LOJA
+ORDER BY ETIQUETAS_REPETIDAS DESC;
+GO
+
+/* 3) O que o job mandou gerar hoje (_CONTROLE) e ainda não virou PDF.
+      Esperado: nada, ou só linhas com ULTIMA_ENTRADA depois da última execução do timer. */
+DECLARE @hoje date = CAST(GETDATE() AS date);
+DECLARE @inicio datetime = CAST(@hoje AS datetime);
+
+WITH controle AS (
+    SELECT C.ID, C.LOJA, C.CRIADO_EM
+    FROM PBS_PROMOFARMA_DADOS.dbo.ETIQUETA_PLACAS_RESULTADO_CONTROLE AS C
+    WHERE C.CRIADO_EM >= @inicio
+),
+gerados AS (
+    SELECT P.ETIQUETA_PLACAS_RESULTADO_ID AS ID
+    FROM promofarma_api.dbo.REQUISICOES_GERADOR_PLACAS_PRODUTOS AS P
+    JOIN promofarma_api.dbo.REQUISICOES_GERADOR_PLACAS AS R
+      ON R.REQUISICAO_GERADOR_PLACAS = P.REQUISICAO_GERADOR_PLACAS
+    WHERE R.DATA_REQUISICAO = @hoje
+    GROUP BY P.ETIQUETA_PLACAS_RESULTADO_ID
+)
+SELECT c.LOJA,
+       COUNT(*)                                      AS NO_CONTROLE,
+       SUM(CASE WHEN g.ID IS NULL THEN 1 ELSE 0 END) AS SEM_PDF,
+       MAX(c.CRIADO_EM)                              AS ULTIMA_ENTRADA
+FROM controle AS c
+LEFT JOIN gerados AS g ON g.ID = c.ID
+GROUP BY c.LOJA
+HAVING SUM(CASE WHEN g.ID IS NULL THEN 1 ELSE 0 END) > 0
+ORDER BY SEM_PDF DESC;
+GO

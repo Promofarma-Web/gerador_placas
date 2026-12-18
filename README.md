@@ -7,7 +7,7 @@ mudanças de preço do ERP, e avisa a loja pela intranet.
 - [2. Como funciona hoje e como funciona a fila nova](#2-como-funciona-hoje-e-como-funciona-a-fila-nova)
 - [3. Segurança das notificações](#3-segurança-das-notificações)
 - [4. Estrutura do código](#4-estrutura-do-código)
-- [5. API e rotas](#5-api-e-rotas)
+- [5. API e rotas](#5-api-e-rotas) (inclui a [API do PriceHub](#api-do-pricehub))
 - [6. Comandos artisan](#6-comandos-artisan)
 - [7. Containers e deploy](#7-containers-e-deploy)
 - [8. Configuração](#8-configuração)
@@ -43,9 +43,26 @@ spec `docs/superpowers/specs/2026-12-16-redesenho-gerador-placas-design.md`.
 
 ### Caminho antigo (ainda em produção até a virada)
 
-Um timer do systemd (`gerador-placas-recover.timer`: 07:00, 08:45, 12:00, 15:00, 18:00 e 22:00) roda
-`products:recover`, que percorre as lojas, gera os PDFs e dispara os eventos/listeners de notificação
-(`NotifyStore`, `NotifyStoreGrouped`). O timer e o script ficam **fora deste repositório**, no servidor.
+Um timer do systemd (`gerador-placas-recover.timer`: **07:15, 07:30**, 08:45, 12:00, 15:00, 18:00 e 22:00) roda
+`/usr/local/bin/recuperar-produtos.sh`, que chama `products:recover --loja=N --agrupar --paralelo=1` loja a loja
+(1 a 110). O comando gera os PDFs e dispara os eventos e listeners de notificação (`NotifyStore`,
+`NotifyStoreGrouped`). O timer e o script ficam **fora deste repositório**, no servidor. O script tem uma trava
+`flock` (`/var/lock/recuperar-produtos.lock`), então duas execuções nunca rodam juntas. Para disparar à mão, use
+`sudo systemctl start gerador-placas-recover.service`.
+
+Os horários da manhã acompanham o job do ERP "GERACAO DE PLACAS/ETIQUETAS AUTOMATICAS", que roda a cada 30 min
+das 07:00 às 23:59. A primeira rodada do job termina até 07:11 na maioria dos dias, e no máximo às ~07:22:
+- às **07:15** sai a primeira leva;
+- às **07:30** entra o que atrasou.
+
+Até 18/12/2026, a primeira execução do timer era às 07:00 e saía vazia.
+
+Encadear o job do gerador no fim da "PRICING - Precificação Processamento" (01:00) foi **descartado** em
+18/12/2026. Dois jobs rodam depois da precificação:
+- o "Cancelamento Promocoes ERP", das 01:05 às 03:20 e a partir das 04:35;
+- o "CRM - OPTIN PROMO CLUBE - CORRIGE PREÇOS CLUBE", das 06:00 às 07:00.
+
+Uma placa gerada de madrugada sairia com promoção cancelada ou com o preço do Clube errado.
 
 ### Caminho novo (fila por lote)
 
@@ -115,7 +132,8 @@ Mapa completo e interativo: [`docs/arquitetura.html`](docs/arquitetura.html) (pa
 | `app/Services/Notification/` | Cliente do serviço de notificação da intranet e suas exceções |
 | `app/Services/RequestLogger/` | Registro das requisições de impressão |
 | `app/Http/Controllers/` | Controllers da API `api/*` (um por rota) |
-| `app/Http/Middleware/` | `TokenAuth` |
+| `app/Http/Middleware/` | `TokenAuth` (API legada, ainda órfão) e `TokenPriceHub` (API do PriceHub) |
+| `app/PriceHub/`, `app/Http/Controllers/PriceHub/` | API só de leitura das placas geradas, consumida pelo PriceHub (`PlacasGeradasQuery`, `PlacasGeradas`) |
 | `app/Query/` | Consultas de apoio (produtos do dia, PDFs por loja/promoção, downloads pendentes) |
 | `app/Events/`, `app/Listeners/` | Eventos e listeners de notificação do caminho antigo |
 | `app/Dto/`, `app/Rules/`, `app/Mail/` | Objetos de transporte, regra de validação e e-mail de falha do recover |
@@ -146,6 +164,29 @@ Rotas da API (prefixo `/api`, de `routes/api.php`):
 | GET | `/api/recoverTemplates` | `RecoverTemplates` |
 | GET | `/api/recoverTemplatesProducts` | `RecoverTemplatesProducts` |
 | GET | `/api/recoverTypePage` | `RecoverTypePage` |
+| GET | `/api/pricehub/placas-geradas` | `PriceHub\PlacasGeradas` (token `TokenPriceHub`) |
+| GET | `/api/pricehub/placas-geradas/{requisicao}` | `PriceHub\PlacasGeradas@detalhe` (token `TokenPriceHub`) |
+
+As rotas legadas de `/api` **não têm autenticação**: o `TokenAuth` está órfão. A correção fica para uma PR própria.
+
+### API do PriceHub
+
+Contrato completo: [`docs/api-pricehub-placas-geradas.md`](docs/api-pricehub-placas-geradas.md). A API só lê: não gera,
+não notifica e não marca download.
+
+- **`GET /api/pricehub/placas-geradas?de=AAAA-MM-DD&ate=AAAA-MM-DD&loja[]=N`** lista o que já foi gerado. Cada registro
+  é um PDF, a mesma linha da notificação da loja. O período vai até 7 dias e a lista até 500 lojas.
+- **Campos do registro:** `origem` (`COMANDO` = timer, `PADRAO` = manual, `FILA` = fila nova), `baixado`, `etiquetas`
+  (produtos), `impressoes` (cópias), `hora` (`HH:MM:SS`), `folhas[]` (tipo de folha, cor e tipo, como na notificação)
+  e `pdfs[]` (link `/visualizar`).
+- **`folhas[].origens[]`:** traz o lote do ERP (`lote_erp` = `IMPRESSAO_ETIQUETA_PLACA`), o `registro_controle` original
+  e `registros[]`, com os números separados.
+  - Na **gôndola** e no **PromoClube**, o `REGISTRO_CONTROLE` repete o lote.
+  - Nas promoções (encarte e flexível), ele traz uma **lista**. Em 18/12, uma etiqueta trazia 9 a 12 números.
+- **`GET /api/pricehub/placas-geradas/{requisicao}`** devolve o mesmo registro, com `produtos[]` em cada origem.
+  Devolve 404 se a requisição não existe.
+- **Respostas de erro:** 401 sem token ou com token errado; 422 para parâmetro inválido. O token vem de
+  `PRICEHUB_API_TOKEN`. Se a chave estiver vazia, a rota fica fechada.
 
 Rotas web (`routes/web.php`):
 
@@ -154,6 +195,10 @@ Rotas web (`routes/web.php`):
 | GET | `/` | Página inicial padrão do Laravel |
 | GET | `/download/{filename}` | Baixa o PDF de `public/img` e marca como baixado (`pdf.download`) |
 | GET | `/img/{filename}` | Mesmo download, para links antigos já enviados (só `.pdf`); o nginx encaminha `/img/*.pdf` para o Laravel |
+| GET | `/visualizar/{filename}` | Abre o PDF no navegador **sem** marcar download. Pode ir em iframe nas origens de `PDF_FRAME_ANCESTORS`. É o link que a API do PriceHub devolve |
+
+Para conferir um PDF sem afetar a pendência da loja, use sempre `/visualizar`. O `/download` marca
+`DOWNLOAD_REALIZADO = 'S'`.
 
 ## 6. Comandos artisan
 
@@ -175,7 +220,7 @@ o mesmo do proxy da frente. Ver "Containers" no topo do runbook.
 | Serviço | Papel |
 |---|---|
 | `gerador_placas_php` | PHP-FPM da aplicação |
-| `gerador_placas_http` | nginx 1.29; em produção não publica porta, o acesso é pelo proxy `nginx` (80/443) |
+| `gerador_placas_http` | nginx 1.29. O acesso público é pelo proxy `nginx` (80/443). No servidor, ele publica a porta **8383**, e os testes locais usam `http://localhost:8383` (a 8181 do compose do repositório é de outro app) |
 | `gerador_placas_scheduler` | `php artisan schedule:work`: despachante, vigia e limpeza de cache |
 | `gerador_placas_worker` | `php artisan queue:work --queue=liberar,preparar --max-time=3600 --memory=512`, **3 réplicas**; `liberar` tem prioridade sobre `preparar` |
 
@@ -212,6 +257,9 @@ Chaves relevantes (nomes e significado; `config/gerador.php` tem os padrões):
 | `NOTIFICATION_TIMEOUT` | Timeout, em segundos, do serviço de notificação (padrão 30) |
 | `DB_*` e `DB_*_SECONDARY` | Conexões `sqlsrv` e `sqlsrv_secondary` (host, porta, banco, usuário, senha) |
 | `APP_TOKEN`, `APP_TOKEN_EXPIRATION` | Token da API, gravado pelo login |
+| `PRICEHUB_API_TOKEN` | Token Bearer da API do PriceHub (`openssl rand -hex 32`); vazio = rota fechada |
+| `PDF_FRAME_ANCESTORS` | Origens que podem abrir `/visualizar` em iframe, separadas por espaço |
+| `APP_ENV`, `APP_DEBUG` | Em produção: `production` e `false` desde 18/12/2026. Com `local`, a trava das migrations da fila contra rollback não funciona. Com `APP_DEBUG=true`, todo erro devolve o trace |
 
 Em produção, até a virada, ficam `GERADOR_MODO=sombra` e `GERADOR_NOTIFICAR_LOJAS=false`.
 
@@ -249,8 +297,8 @@ scripts/testar.sh --filter BancoGeradorTest  # um teste ou classe
 
 O script roda o PHPUnit dentro de um container `composer:2` e instala o `vendor/` se faltar. Os testes usam **SQLite
 em memória** (`DB_DATABASE=:memory:` no `phpunit.xml`), nunca um banco real, e `Http::preventStrayRequests()` no
-`tests/TestCase.php`: qualquer chamada HTTP que o teste não simulou falha. Resultado atual: **186 testes, 1 ignorado**
-(depende da extensão GD).
+`tests/TestCase.php`: qualquer chamada HTTP que o teste não simulou falha. Resultado em 18/12/2026, na `main` com a
+#48: **228 testes, 1254 asserções, 1 ignorado** (depende da extensão GD).
 
 ## 11. Operação
 
@@ -266,6 +314,8 @@ O guia completo é o [`docs/runbook-gerador-fila.md`](docs/runbook-gerador-fila.
 | 6 | Roteiro de validação da manhã seguinte à virada |
 | 7 | Decisões em aberto |
 
+Estado atual, próximos passos e roteiro de validação depois de cada mudança: [`docs/backlog-gerador.md`](docs/backlog-gerador.md).
+
 Qualidade: [`docs/qualidade/relatorio.md`](docs/qualidade/relatorio.md) (cobertura, complexidade, dependências e
 carga, com os comandos para medir cada gate). Em 16/12/2026 o veredito foi **PASSA (parcial)**: os quatro gates não
 puderam ser medidos no ambiente de teste. Rode ao menos a cobertura antes da virada.
@@ -277,7 +327,7 @@ Detalhe na seção 7 do runbook.
 | Item | Quem decide | Pergunta |
 |---|---|---|
 | **D1** | Lucas e Marcos | Incluir o preço na condição de existência do passo 1 (script `040`)? Com D1, o job roda 24 h e a `MANHA` sai perto das 07:00; sem D1, o job roda das 07:00 às 23:59 e a `MANHA` sai por volta de 07:20–07:40 |
-| **D2** | PriceHub | A script 122 filtra por `ORIGEM_IMPRESSAO` (valor novo: `FILA`)? De onde ela lê `MOVIMENTO`? |
+| ~~D2~~ | PriceHub | **Respondida em 18/12/2026.** A script 122 não filtra por `ORIGEM_IMPRESSAO`, só por `DATA_REQUISICAO`, `PROCFIT_TIPO` e `DOWNLOAD_REALIZADO`. Com a fila, `FILA` entra nas contagens sem mudança. Falta só o rótulo de `FILA` em `promocoes_vitrine.ROTULO_ORIGEM_PLACA`, sem o qual a Vitrine mostra "Outra" (não bloqueia) |
 | **D3** | Lucas | A retenção começa às 22:00: troca de preço entre 18:00 e 22:00 sai na hora, como `AVULSA` |
 | **Corte da virada** | Lucas | Usar o fim ou o início da última execução do timer: fim pode faltar placa de lote nascido durante a execução; início pode repetir placa já solta |
 | **Lojas 24 h** | Lucas | Todas as lojas começam com liberação às 07:00. Falta a lista de lojas com outro horário (muda `HORA_LIBERACAO` em `GERADOR_LOJAS`, antes das 22:00) |
